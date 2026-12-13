@@ -10,7 +10,8 @@ from .base import AIProvider, CharacterProfile, InteractionEvent
 class PrefetchPool:
     def __init__(self, provider: AIProvider, character: CharacterProfile,
                  load_context: Callable[[], str] = str, target: int = 3, *,
-                 owns_provider: bool = True, on_reply: Callable[[], None] | None = None) -> None:
+                 owns_provider: bool = True, on_reply: Callable[[], None] | None = None,
+                 on_store: Callable[[str], None] | None = None) -> None:
         if target < 1:
             raise ValueError("target must be positive")
         self._provider = provider
@@ -18,6 +19,7 @@ class PrefetchPool:
         self._character = character
         self._load_context = load_context
         self._on_reply = on_reply
+        self._on_store = on_store
         self._target = target
         self._queue: deque[str] = deque()
         self._condition = Condition()
@@ -68,6 +70,11 @@ class PrefetchPool:
                     self._queue.append(reply)
                 else:
                     self._paused = True
+            if reply and self._on_store:
+                try:
+                    self._on_store(reply)
+                except Exception:
+                    logging.warning("Could not persist prefetched pat reply")
             if self._on_reply and reply:
                 self._on_reply()
 

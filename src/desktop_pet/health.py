@@ -8,6 +8,7 @@ from PIL import Image
 from .ai.codex_cli_provider import locate_codex
 from .characters.models import CharacterProfile
 from .characters.presets import PRESETS, DEFAULT
+from .i18n import normalize_lang, tr
 from .settings import ROOT, Settings
 
 
@@ -38,15 +39,17 @@ def codex_status(settings: Settings, root: Path = ROOT) -> Path | None:
 def check_environment(settings: Settings, character: CharacterProfile | None = None,
                       root: Path = ROOT) -> list[Check]:
     character = character or PRESETS.get(settings.active_character) or DEFAULT
+    lang = normalize_lang(settings.language)
     results = []
     try:
         with Image.open(artwork_path(settings, character, root)) as image:
             image.verify()
     except (OSError, ValueError, SyntaxError, RuntimeError, Image.DecompressionBombError):
-        results.append(Check("art", "立绘原图", "error",
-                             f"请选择包含 {character.art_path.name} 的素材目录。", "paths"))
+        results.append(Check("art", tr("health.art.label", lang), "error",
+                             tr("health.art.err", lang, name=character.art_path.name), "paths"))
     else:
-        results.append(Check("art", "立绘原图", "ok", f"可以读取 {character.art_path.name}。", "paths"))
+        results.append(Check("art", tr("health.art.label", lang), "ok",
+                             tr("health.art.ok", lang, name=character.art_path.name), "paths"))
 
     try:
         dist = settings.directory("live2d_dist_dir", root)
@@ -55,25 +58,31 @@ def check_environment(settings: Settings, character: CharacterProfile | None = N
     except (OSError, ValueError, RuntimeError):
         installed = False
     if installed:
-        results.append(Check("live2d", "Live2D 离线渲染引擎", "ok", "已找到网页入口和角色模型。", "paths"))
+        results.append(Check("live2d", tr("health.live2d.label", lang), "ok",
+                             tr("health.live2d.ok", lang), "paths"))
     else:
         level = "error" if settings.renderer_mode == "live2d" else "warning"
-        results.append(Check("live2d", "Live2D 离线渲染引擎", level,
-                             "请选择含 index.html 和角色 rig.json 的 dist 文件夹。", "paths"))
+        results.append(Check("live2d", tr("health.live2d.label", lang), level,
+                             tr("health.live2d.err", lang), "paths"))
 
-    if settings.active_provider == "codex_cli":
+    if settings.active_provider == "offline":
+        results.append(Check("ai", tr("health.ai.label", lang), "ok",
+                             tr("health.ai.offline", lang), "ai"))
+    elif settings.active_provider == "codex_cli":
         if codex_status(settings, root):
-            results.append(Check("ai", "AI 后端", "ok", "已找到 Codex 程序，请确保本机已登录。", "ai"))
+            results.append(Check("ai", tr("health.ai.label", lang), "ok",
+                                 tr("health.ai.codex_ok", lang), "ai"))
         else:
-            results.append(Check("ai", "AI 后端", "error",
-                                 "未找到 codex.exe。请自动检测或浏览选择程序。", "ai"))
+            results.append(Check("ai", tr("health.ai.label", lang), "warning",
+                                 tr("health.ai.codex_warn", lang), "ai"))
     else:
         complete = all(v.strip() for v in (settings.api_base_url, settings.api_key, settings.api_model))
-        results.append(Check("ai", "AI 后端", "warning" if complete else "error",
-                             ("API 配置已填写。" if complete else "API 配置未填全。")
-                             + "接口尚未启用，可切回 Codex。", "ai"))
+        filled = tr("health.ai.api_filled" if complete else "health.ai.api_empty", lang)
+        results.append(Check("ai", tr("health.ai.label", lang), "warning",
+                             tr("health.ai.api_warn", lang, filled=filled), "ai"))
 
-    for key, label in (("history_dir", "聊天记录"), ("memory_dir", "长期记忆"), ("state_dir", "陪伴状态")):
+    for key in ("history_dir", "memory_dir", "state_dir"):
+        label = tr(f"health.{key}.label", lang)
         try:
             folder = settings.directory(key, root)
             folder.mkdir(parents=True, exist_ok=True)
@@ -83,16 +92,18 @@ def check_environment(settings: Settings, character: CharacterProfile | None = N
                 if probe.read() != b"ok":
                     raise OSError
         except (OSError, ValueError, RuntimeError):
-            results.append(Check(key, label, "error", "读写失败，请选择有写入权限的文件夹。", "paths"))
+            results.append(Check(key, label, "error", tr("health.dir.err", lang), "paths"))
         else:
-            results.append(Check(key, label, "ok", "目录可以读写。", "paths"))
+            results.append(Check(key, label, "ok", tr("health.dir.ok", lang), "paths"))
     if settings.antigravity_memory_path.strip():
         try:
             path = settings.resolve_path(settings.antigravity_memory_path, "", root)
             with path.open("rb") as file:
                 file.read(1)
         except (OSError, ValueError, RuntimeError):
-            results.append(Check("external", "外部共享记忆", "warning", "文件不可读，可重新选择或清空。", "paths"))
+            results.append(Check("external", tr("health.external.label", lang), "warning",
+                                 tr("health.external.err", lang), "paths"))
         else:
-            results.append(Check("external", "外部共享记忆", "ok", "文件可以读取。", "paths"))
+            results.append(Check("external", tr("health.external.label", lang), "ok",
+                                 tr("health.external.ok", lang), "paths"))
     return results

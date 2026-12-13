@@ -110,7 +110,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(pet.windowTitle(), "ChatGPT")
         self.assertEqual(pet._stage("live2d").character_id, "chatgpt")
         self.assertEqual(pet.chat.input.placeholderText(), "和ChatGPT说点什么…")
-        labels = ["ChatGPT (Codex CLI)", "Gemini", "DeepSeek", "Claude", "OpenAI API"]
+        labels = ["ChatGPT (Codex CLI)", "离线陪伴模式", "Gemini", "DeepSeek", "Claude", "OpenAI API"]
         chips = pet.popover.chips["active_provider"]
         self.assertEqual([button.text() for button in chips.values()], labels)
         center = pet.config_center
@@ -133,7 +133,7 @@ class WindowTests(unittest.TestCase):
         self.addCleanup(first.close)
         self.assertTrue(first.config_center.isVisible())
         self.assertTrue(first.config_center.tabs["health"].isChecked())
-        self.assertIn("❌", first.config_center.health_rows["ai"].text())
+        self.assertIn("⚠️", first.config_center.health_rows["ai"].text())
         first.config_center.close()
         self.assertTrue(Settings.load(path).setup_completed)
         with self.assertLogs(level="WARNING"):
@@ -777,3 +777,103 @@ class WindowTests(unittest.TestCase):
         path.unlink()
         QTest.qWait(350)
         self.assertTrue(self.pet.player.frame.isNull())
+
+    def test_offline_companion_badge_cache_and_chat(self):
+        from desktop_pet.offline import OfflineProvider as RealOfflineProvider
+
+        root = self.path.parent / "offline_pet"
+        settings = Settings(active_provider="offline", renderer_mode="portrait_25d",
+                            prefetch_pat_replies=False)
+        path = root / "config/settings.json"
+        settings.save(path)
+        art = root / "Character_art" / CHATGPT.art_path.name
+        art.parent.mkdir(parents=True)
+        Image.new("RGBA", (80, 110), "lavender").save(art)
+        pet = PetWindow(settings, CHATGPT, RealOfflineProvider(), art, root=root)
+        self.addCleanup(pet.close)
+        pet.show()
+        self.app.processEvents()
+
+        # Cute top-right offline badge is visible and opens AI tab on click
+        self.assertFalse(self.app.quitOnLastWindowClosed())
+        self.assertTrue(pet.offline)
+        self.assertTrue(pet.offline_badge.isVisible())
+        pet.chat.toggle(pet.dock)
+        self.app.processEvents()
+        self.assertTrue(pet.chat.offline_banner.isVisible())
+        self.assertEqual(pet.chat.quota.text(), "离线中")
+        pet.chat.hide()
+        pet.offline_badge.clicked.emit()
+        self.app.processEvents()
+        self.assertTrue(pet.config_center.isVisible())
+        self.assertTrue(pet.config_center.tabs["ai"].isChecked())
+        pet.config_center.close()
+
+        # Offline pat consumes persisted local cache first, then falls back to tiered presets
+        pet.pat_cache.push("[happy] 这是离线前存好的本地缓存台词～")
+        pet.pat()
+        self.assertEqual(pet.bubble.text(), "这是离线前存好的本地缓存台词～")
+        self.assertEqual(pet.state.pat_count, 1)
+        pet.pat()
+        self.assertTrue(pet.bubble.text())
+        self.assertEqual(pet.state.pat_count, 2)
+
+        # Offline chat responds locally without spawning AI worker and saves history
+        pet._chat("早安呀")
+        self.assertIsNone(pet.worker)
+        records, _ = pet.history.load_page()
+        self.assertEqual([r.role for r in records[-2:]], ["user", "assistant"])
+        self.assertEqual(records[-1].source, "offline")
+        self.assertEqual(pet.state.chat_count, 1)
+
+        # Switching offline -> codex_cli expands popover cleanly without squishing quota_box
+        offline_height = pet.popover.height()
+        self.assertTrue(pet._apply_config({"active_provider": "codex_cli"}))
+        pet.popover.show()
+        self.app.processEvents()
+        self.assertGreater(pet.popover.height(), offline_height + 40)
+        self.assertGreaterEqual(pet.popover.quota_box.height(), 50)
+        pet.popover.hide()
+
+    def test_trilingual_live_switch(self):
+        from desktop_pet.offline import OfflineProvider as RealOfflineProvider
+
+        root = self.path.parent / "i18n_pet"
+        settings = Settings(active_provider="offline", renderer_mode="portrait_25d",
+                            prefetch_pat_replies=False, language="zh")
+        path = root / "config/settings.json"
+        settings.save(path)
+        art = root / "Character_art" / CHATGPT.art_path.name
+        art.parent.mkdir(parents=True)
+        Image.new("RGBA", (80, 110), "lavender").save(art)
+        pet = PetWindow(settings, CHATGPT, RealOfflineProvider(), art, root=root)
+        self.addCleanup(pet.close)
+        pet.show()
+        self.app.processEvents()
+
+        # Switch to Japanese seamlessly without restarting
+        pet.popover.chips["language"]["ja"].click()
+        self.app.processEvents()
+        self.assertEqual(pet.settings.language, "ja")
+        self.assertEqual(pet.offline_badge._label, "オフライン")
+        self.assertEqual(pet.popover.title_label.text(), "クイック設定")
+        self.assertEqual(pet.chat.send_button.text(), "送信")
+        self.assertEqual(pet.config_center.done_button.text(), "完了")
+        self.assertEqual(pet.config_center.detect_button.text(), "🔍 自動検出")
+        self.assertEqual(pet.popover.chips["codex_model"][""].text(), "ローカル既定に従う")
+        self.assertIn("はじめまして", pet.popover.bond.text())
+
+        # Switch to English seamlessly and verify offline chat responds in English
+        pet.popover.chips["language"]["en"].click()
+        self.app.processEvents()
+        self.assertEqual(pet.settings.language, "en")
+        self.assertEqual(pet.offline_badge._label, "Offline")
+        self.assertEqual(pet.popover.title_label.text(), "Quick Settings")
+        self.assertEqual(pet.chat.send_button.text(), "Send")
+        self.assertEqual(pet.config_center.done_button.text(), "Done")
+        self.assertEqual(pet.config_center.detect_button.text(), "🔍 Auto-Detect")
+        self.assertEqual(pet.popover.chips["codex_model"][""].text(), "Follow Local Default")
+        pet._chat("good morning")
+        records, _ = pet.history.load_page()
+        self.assertIn("morning", records[-1].text.lower())
+        self.assertEqual(Settings.load(path).language, "en")

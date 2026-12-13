@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
+from .i18n import tr
 from .memory.importer import validate_id, write_snapshot
 from .settings import ROOT, Settings
 
@@ -19,8 +20,11 @@ class CompanionState:
 
     @property
     def affinity_level(self) -> str:
+        return self.affinity_label("zh")
+
+    def affinity_label(self, lang: str = "zh") -> str:
         level = sum(self.affinity_points >= threshold for threshold in (20, 60, 150))
-        return ("Lv.1 初见", "Lv.2 熟络", "Lv.3 贴贴", "Lv.4 专属羁绊")[level]
+        return tr(f"affinity.{level}", lang)
 
     def record(self, kind: Literal["pat", "chat", "poke"]) -> None:
         points = {"pat": 2, "chat": 3, "poke": 1}[kind]

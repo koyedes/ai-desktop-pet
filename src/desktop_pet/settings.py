@@ -7,6 +7,7 @@ from tempfile import NamedTemporaryFile
 
 from .characters.models import CharacterProfile
 from .characters.presets import CHATGPT, COMPANION, DEFAULT
+from .i18n import SUPPORTED_LANGUAGES
 from .renderers.base import RendererKind
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
@@ -46,6 +47,7 @@ class Settings:
     auto_start: bool = False
     renderer_mode: str = "portrait_25d"
     gaze_tracking: bool = True
+    language: str = "zh"
     _path: Path = field(default=DEFAULT_PATH, init=False, repr=False, compare=False)
 
     @staticmethod
@@ -87,6 +89,8 @@ class Settings:
             raise ValueError(f"Unsupported scale_height: {self.scale_height}")
         if self.codex_reasoning_effort not in dict(REASONING_EFFORTS):
             raise ValueError(f"Unsupported reasoning effort: {self.codex_reasoning_effort}")
+        if self.language not in SUPPORTED_LANGUAGES:
+            raise ValueError(f"Unsupported language: {self.language}")
 
     @classmethod
     def load(cls, path: Path = DEFAULT_PATH) -> "Settings":

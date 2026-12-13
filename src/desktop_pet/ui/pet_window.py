@@ -19,11 +19,17 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon, QWidget
 
 from ..ai.base import AIProvider, CharacterProfile, InteractionEvent
+from ..ai.codex_cli_provider import CodexCLIProvider
 from ..ai.prefetch import PrefetchPool
 from ..ai.quota import QuotaSnapshot, read_codex_quota
 from ..ai.registry import RESERVED, create_provider
 from ..emotion import Emotion, parse_emotion
 from ..characters.presets import personal, workspace
+from ..i18n import POKES_BY_LANG, REMINDERS_BY_LANG, normalize_lang, tr
+from ..offline import (
+    OfflineProvider, PatReplyCache, is_offline_mode, offline_chat_reply,
+    offline_reason, pick_pat_reply, pick_zone_reply,
+)
 from ..zones import TouchZone, reactions_for, detect_zone
 from ..renderers.actions import ActionLibrary, ActionPlayer
 from ..renderers.base import AvatarRenderer, RendererKind
@@ -40,6 +46,7 @@ from ..state import CompanionState
 from .chat_panel import ChatPanel
 from .config_center import ConfigCenterDialog
 from .hover_dock import HoverDock
+from .offline_badge import OfflineBadge
 from .settings_popover import SettingsPopover
 from .speech_bubble import SpeechBubble
 
@@ -89,6 +96,8 @@ class PetWindow(QWidget):
                  provider: AIProvider, cutout: Path | None, *, history: ChatHistory | None = None,
                  root: Path = ROOT) -> None:
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        if (app := QApplication.instance()) is not None:
+            app.setQuitOnLastWindowClosed(False)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(character.display_name)
         self.root = root
@@ -104,6 +113,10 @@ class PetWindow(QWidget):
             self.state = CompanionState()
             self.state_dir = None
         self.pool: PrefetchPool | None = None
+        self.pat_cache = PatReplyCache(character.id, self.state_dir)
+        self._last_pat_reply = ""
+        self._last_zone_reply = ""
+        self.offline = False
         self.pats: deque[float] = deque(maxlen=3)
         self._show_live_pat = False
         self._closing = False
@@ -114,6 +127,7 @@ class PetWindow(QWidget):
         self.origin = QPoint()
         self.dragging = False
         self.bubble = SpeechBubble(self)
+        self.offline_badge = OfflineBadge(self)
         self.lift = 0
         self.float_y = 0.0
         self.breath = QTimer(self, interval=33)
@@ -124,6 +138,11 @@ class PetWindow(QWidget):
         self.snap = QPropertyAnimation(self, b"pos", self)
         self.snap.setDuration(145)
         self.snap.setEasingCurve(QEasingCurve.OutCubic)
+        self._reveal_anim = QPropertyAnimation(self, b"windowOpacity", self)
+        self._reveal_anim.setDuration(180)
+        self._reveal_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._reveal_guard = QTimer(self, singleShot=True, interval=1500)
+        self._reveal_guard.timeout.connect(self._reveal_window)
         self.wiggle = QVariantAnimation(self)
         self.wiggle.setDuration(320)
         self.wiggle.setKeyValues([(0.0, 0.0), (0.2, -5.0), (0.45, 5.0), (0.72, -2.5), (1.0, 0.0)])
@@ -170,6 +189,7 @@ class PetWindow(QWidget):
         self._last_nuzzle_at = -100.0
         self._drag_sample = (0, 0.0)
         self._last_tick = time.monotonic()
+        self._gaze_ready_at = 0.0
         self.physics = QTimer(self, interval=33)
         self.physics.timeout.connect(self._tick)
         self.scaled = QImage()
@@ -183,6 +203,7 @@ class PetWindow(QWidget):
         self.chat.set_quota(None, settings.active_provider == "codex_cli")
         self.chat.submitted.connect(self._chat)
         self.chat.distill_requested.connect(self._distill)
+        self.chat.configure_ai_requested.connect(lambda: self.config_center.open_tab("ai"))
         self.chat.opened.connect(self.refresh_quota)
         self.quota_worker = QuotaThread(self)
         self.quota_worker.finished.connect(self._quota_ready)
@@ -190,10 +211,12 @@ class PetWindow(QWidget):
         self._pending = False
         self.popover = SettingsPopover(self, settings, self.memory_source, self.memory_dir)
         self.config_center = ConfigCenterDialog(self, settings, character, self.popover, self._apply_config, root)
+        self.offline_badge.clicked.connect(lambda: self.config_center.open_tab("ai"))
         self.popover.center_requested.connect(self.open_config_center)
         self.popover.memory_changed.connect(self._forget_cached_pats)
         self._update_bond()
         self.prefetched.connect(self.refresh_quota, Qt.QueuedConnection)
+        self._sync_offline_state()
         self._reset_pool()
         self.popover.refresh_requested.connect(self.refresh_quota)
         self.popover.requested.connect(self._change_setting)
@@ -205,14 +228,15 @@ class PetWindow(QWidget):
             lambda locked: self._change_setting("locked", locked))
         self.dock.buttons["quit"].clicked.connect(self.close)
         self.menu = QMenu(self)
-        self.menu.addAction("显示/打开设置", self._open_settings)
-        self.menu.addAction("配置中心", self.open_config_center)
-        self.menu.addAction("退出", self.close)
+        self.action_show_settings = self.menu.addAction("显示/打开设置", self._open_settings)
+        self.action_config_center = self.menu.addAction("配置中心", self.open_config_center)
+        self.action_quit = self.menu.addAction("退出", self.close)
         self.tray = QSystemTrayIcon(QIcon(QPixmap.fromImage(self.art)), self)
         self.tray.setToolTip(character.display_name)
         self.tray.setContextMenu(self.menu)
         self.tray.show()
         self._update_profile()
+        self._apply_language()
         self._use_renderer(self._stage(settings.renderer_mode))
 
     def _stage(self, mode: str) -> WebStageAdapter | None:
@@ -227,9 +251,12 @@ class PetWindow(QWidget):
 
     def _update_profile(self) -> None:
         self.character = self._profile()
+        lang = normalize_lang(self.settings.language)
         self.setWindowTitle(self.character.display_name)
         self.chat.set_display_name(self.character.display_name)
-        self.dock.buttons["chat"].setAccessibleName(f"和{self.character.display_name}聊天")
+        self.dock.buttons["chat"].setAccessibleName(
+            tr("chat.window_title", lang, name=self.character.display_name)
+        )
         self.tray.setToolTip(self.character.display_name)
 
     @Slot()
@@ -242,6 +269,15 @@ class PetWindow(QWidget):
                 bubble_active = self.bubble.isVisible() and self.bubble.timer.isActive()
             self.renderer.set_speaking(bubble_active or self.chat_speech.isActive())
 
+    def _reveal_window(self) -> None:
+        self._reveal_guard.stop()
+        if self.windowOpacity() >= 0.99:
+            return
+        self._reveal_anim.stop()
+        self._reveal_anim.setStartValue(self.windowOpacity())
+        self._reveal_anim.setEndValue(1.0)
+        self._reveal_anim.start()
+
     def _use_renderer(self, stage: WebStageAdapter | None) -> None:
         if isinstance(self.renderer, Live2DRenderer):
             self.renderer.close()
@@ -251,11 +287,17 @@ class PetWindow(QWidget):
                 self._fallback()
                 return
             try:
-                stage.attach(self, self._fallback)
+                self.setWindowOpacity(0.0)
+                self._reveal_guard.start()
+                stage.attach(self, self._fallback, self._reveal_window)
             except (OSError, RuntimeError, ImportError):
                 logging.exception("Unable to start the Live2D view")
                 self._fallback()
                 return
+            if stage.view is None:
+                # Mocked/headless Live2D renderer in tests has no WebEngineView.
+                self._reveal_guard.stop()
+                self.setWindowOpacity(1.0)
         elif stage and not stage.available_model_path():
             self._fallback()
             return
@@ -271,28 +313,74 @@ class PetWindow(QWidget):
 
     def _fallback(self) -> None:
         logging.warning("Renderer unavailable. Using portrait_25d")
+        self._reveal_guard.stop()
+        self.setWindowOpacity(1.0)
         self.settings.renderer_mode = RendererKind.PORTRAIT_25D.value
         self._use_renderer(None)
         self.popover.sync(self.settings)
+
+    def _detect_offline(self) -> bool:
+        if isinstance(self.provider, OfflineProvider):
+            return True
+        if self.settings.active_provider in RESERVED:
+            return True
+        if isinstance(self.provider, CodexCLIProvider):
+            return is_offline_mode(self.settings, self.root)
+        return False
+
+    def _apply_language(self) -> None:
+        lang = normalize_lang(self.settings.language)
+        self.dock.set_language(lang)
+        self.dock.buttons["chat"].setAccessibleName(
+            tr("chat.window_title", lang, name=self.character.display_name)
+        )
+        self.chat.retranslate(lang)
+        self.popover.retranslate(lang)
+        self.config_center.retranslate(lang)
+        self.action_show_settings.setText(tr("tray.show_settings", lang))
+        self.action_config_center.setText(tr("tray.config_center", lang))
+        self.action_quit.setText(tr("tray.quit", lang))
+        self.popover.bond.setText(
+            tr("popover.bond", lang, level=self.state.affinity_label(lang), pats=self.state.pat_count)
+        )
+        self._sync_offline_state()
+
+    def _sync_offline_state(self) -> None:
+        lang = normalize_lang(self.settings.language)
+        self.offline = self._detect_offline()
+        reason = offline_reason(self.settings, self.root, lang=lang) if self.offline else ""
+        self.offline_badge.set_reason(reason, lang=lang)
+        self.chat.set_offline(self.offline, reason)
+        if self.offline and self.isVisible():
+            self.offline_badge.place(self._anchor())
+            self.offline_badge.show()
+            self.offline_badge.raise_()
+        else:
+            self.offline_badge.hide()
 
     def _reset_pool(self) -> None:
         if self.pool is not None:
             self.pool.close()
             self.pool = None
-        if self.settings.prefetch_pat_replies:
+        if self.settings.prefetch_pat_replies and not self.offline:
             background = self.provider.background_provider()
             self.pool = PrefetchPool(background, self.character, self.memory_source.load_context,
                                      owns_provider=background is not self.provider,
-                                     on_reply=self.prefetched.emit)
+                                     on_reply=self.prefetched.emit,
+                                     on_store=self.pat_cache.push)
 
     def _forget_cached_pats(self) -> None:
         if self.pool is not None:
             self.pool.invalidate()
+        self.pat_cache.clear()
 
     def _update_bond(self, kind: Literal["chat", "pat", "poke"] | None = None) -> None:
         if kind:
             self.state.record(kind)
-        self.popover.bond.setText(f"♥ {self.state.affinity_level} · 摸头 {self.state.pat_count}")
+        lang = normalize_lang(self.settings.language)
+        self.popover.bond.setText(
+            tr("popover.bond", lang, level=self.state.affinity_label(lang), pats=self.state.pat_count)
+        )
         if self.state_dir is None:
             return
         try:
@@ -317,8 +405,9 @@ class PetWindow(QWidget):
 
     def _remind(self) -> None:
         if not self.bubble.isVisible() and not self.worker and not self.dragging:
-            self.bubble.say(random.choice(workspace.REMINDERS if self.local_profile else REMINDERS).format(
-                name=self.character.display_name), self._anchor())
+            lang = normalize_lang(self.settings.language)
+            lines = workspace.REMINDERS if (self.local_profile and lang == "zh") else REMINDERS_BY_LANG[lang]
+            self.bubble.say(random.choice(lines).format(name=self.character.display_name), self._anchor())
 
     @Slot()
     def _open_settings(self) -> None:
@@ -377,6 +466,7 @@ class PetWindow(QWidget):
             self.chat.set_history(self.history)
         if "state_dir" in changed:
             self.state_dir, self.state = directory, state
+            self.pat_cache = PatReplyCache(self.character.id, self.state_dir)
             self._update_bond()
         if memory:
             self.memory_dir = self.settings.directory("memory_dir", self.root)
@@ -387,6 +477,7 @@ class PetWindow(QWidget):
         if ai:
             self.provider.close()
             self.provider = create_provider(self.settings, self.character, self.root)
+            self._sync_offline_state()
             self.refresh_quota()
         if not self._closing and (ai or profile or memory or "prefetch_pat_replies" in changed):
             self._reset_pool()
@@ -402,6 +493,8 @@ class PetWindow(QWidget):
         if "renderer_mode" in changed or ("live2d_dist_dir" in changed and
                                            self.settings.renderer_mode == "live2d"):
             self._use_renderer(self._stage(self.settings.renderer_mode))
+        if "language" in changed:
+            self._apply_language()
         self.dock.set_locked(self.settings.locked)
         self.popover.sync(self.settings)
         return True
@@ -431,18 +524,24 @@ class PetWindow(QWidget):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._last_tick = time.monotonic()
+        self._gaze_ready_at = (
+            self._last_tick + 0.45 if isinstance(self.renderer, Live2DRenderer) else 0.0
+        )
+        self.portrait.set_gaze(0, 0)
         self.physics.start()
         if self.settings.idle_breathing:
             self.breath.start()
+        self._sync_offline_state()
 
     def hideEvent(self, event: QHideEvent) -> None:
         self.physics.stop()
         self.breath.stop()
+        self.offline_badge.hide()
         super().hideEvent(event)
 
     def _tick(self) -> None:
         now = time.monotonic()
-        if self.settings.gaze_tracking:
+        if self.settings.gaze_tracking and now >= self._gaze_ready_at:
             self._track_cursor(QCursor.pos(), now)
         if self.portrait.advance(now - self._last_tick):
             if self.renderer is not self.portrait:
@@ -540,17 +639,19 @@ class PetWindow(QWidget):
             self.renderer.set_geometry(self.contentsRect())
         self.move(max(area.left(), min(center - self.width() // 2, area.right() - self.width())),
                   max(area.top(), min(bottom, area.bottom()) - self.height() + 1))
+        if self.offline and self.isVisible():
+            self.offline_badge.place(self._anchor())
         self.update()
 
     def _pose(self) -> tuple[QRectF, QTransform]:
         rect = QRectF(self.contentsRect())
-        if isinstance(self.renderer, Live2DRenderer) and self.renderer.ready:
+        if isinstance(self.renderer, Live2DRenderer):
             return rect, QTransform()
         transform = self.portrait.transform(rect, self.wiggle.currentValue(), self.lift - self.float_y)
         return rect, transform
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        if isinstance(self.renderer, Live2DRenderer) and self.renderer.ready:
+        if isinstance(self.renderer, Live2DRenderer):
             if self.sparkles.state() == QVariantAnimation.Running:
                 with QPainter(self) as painter:
                     self._particles(painter, self.sparkles.currentValue())
@@ -602,6 +703,8 @@ class PetWindow(QWidget):
     def moveEvent(self, event: QMoveEvent) -> None:
         if self.bubble.isVisible():
             self.bubble.place(self.geometry() if self.sparkles.state() == QVariantAnimation.Running else self._anchor())
+        if self.offline_badge.isVisible():
+            self.offline_badge.place(self._anchor())
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.LeftButton:
@@ -659,20 +762,27 @@ class PetWindow(QWidget):
             self.snap.start()
 
     def touch_zone(self, zone: TouchZone) -> None:
-        reaction = reactions_for(self.character.id).get(zone)
+        lang = normalize_lang(self.settings.language)
+        reaction = reactions_for(self.character.id, lang=lang).get(zone)
         if reaction is None:
             self.poke()
             return
         self._show_live_pat = False
         self.set_emotion(reaction.emotion)
         self._motion(reaction.motion)
-        self.bubble.say(random.choice(reaction.replies).format(name=self.character.display_name), self._anchor())
+        reply = pick_zone_reply(
+            zone, self.character.display_name, self.state, reaction.replies,
+            last_reply=self._last_zone_reply, lang=lang,
+        )
+        self._last_zone_reply = reply
+        self.bubble.say(reply, self._anchor())
         self._update_bond("poke")
 
     def poke(self) -> None:
         self._show_live_pat = False
-        line = self._react(random.choice(workspace.POKES if self.local_profile else POKES).format(
-            name=self.character.display_name))
+        lang = normalize_lang(self.settings.language)
+        lines = workspace.POKES if (self.local_profile and lang == "zh") else POKES_BY_LANG[lang]
+        line = self._react(random.choice(lines).format(name=self.character.display_name))
         self._motion("poke")
         self.bubble.say(line, self._anchor())
         self._update_bond("poke")
@@ -681,20 +791,30 @@ class PetWindow(QWidget):
     def pat(self) -> None:
         self._motion("pat")
         self._show_live_pat = False
+        lang = normalize_lang(self.settings.language)
         now = time.monotonic()
         self.pats.append(now)
         if len(self.pats) == 3 and now - self.pats[0] <= 12:
-            reply = workspace.TRIPLE_PAT if self.local_profile else f"连摸三下啦，{self.character.display_name}好开心！"
+            reply = (
+                workspace.TRIPLE_PAT if (self.local_profile and lang == "zh")
+                else tr("pet.triple_pat", lang, name=self.character.display_name)
+            )
+        elif self.offline:
+            cached = self.pat_cache.pop() if lang == "zh" else None
+            reply = cached or pick_pat_reply(
+                self.character.display_name, self.state, last_reply=self._last_pat_reply, lang=lang
+            )
+            self._last_pat_reply = reply
         else:
             reply = self.pool.pop() if self.pool is not None else None
         if reply:
             self.bubble.say(self._react(reply), self.geometry())
         elif self.worker:
-            self.bubble.say(self._react(f"嘿嘿，{self.character.display_name}收到你的摸摸啦～"), self.geometry())
+            self.bubble.say(self._react(tr("pet.pat_busy", lang, name=self.character.display_name)), self.geometry())
         else:
             self.set_emotion(Emotion.HAPPY)
             self._show_live_pat = True
-            self.bubble.say("嗯…让我反应一下~", self.geometry(), thinking=True)
+            self.bubble.say(tr("pet.thinking", lang), self.geometry(), thinking=True)
             self._start(InteractionEvent("head_pat"))
         self._update_bond("pat")
 
@@ -702,7 +822,7 @@ class PetWindow(QWidget):
     def refresh_quota(self) -> None:
         if self._closing:
             return
-        if self.settings.active_provider != "codex_cli":
+        if self.offline or self.settings.active_provider != "codex_cli":
             self.chat.set_quota(None, False)
             self.popover.set_quota(None)
             self.config_center.set_quota(None)
@@ -741,11 +861,25 @@ class PetWindow(QWidget):
         self.chat.add_record(record)
         self.chat.input.clear()
         self._update_bond("chat")
+        if self.offline:
+            lang = normalize_lang(self.settings.language)
+            raw_reply = offline_chat_reply(text, self.character.display_name, self.state, lang=lang)
+            reply_record = ChatRecord(time.time(), "assistant", self._react(raw_reply),
+                                      model="offline", source="offline")
+            try:
+                self.history.append(reply_record)
+            except OSError:
+                self.chat.storage_error()
+            self.chat.add_record(reply_record)
+            self.chat_speech.start(min(6000, max(1200, len(reply_record.text) * 120)))
+            self._sync_speaking()
+            return
         self._start(InteractionEvent("chat", text, context))
 
     def _remember(self, command: str, note: str) -> None:
+        lang = normalize_lang(self.settings.language)
         if not note:
-            self.chat.status.setText("在 /记住 后面加上想让我记住的内容吧～")
+            self.chat.status.setText(tr("chat.remember_empty", lang))
             self.chat.status.show()
             return
         try:
@@ -757,7 +891,7 @@ class PetWindow(QWidget):
         self.chat.input.clear()
         self.chat.status.hide()
         self._update_bond("chat")
-        for role, text in (("user", command), ("assistant", f"好哒，{self.character.display_name}已经认真记进小本本里啦！")):
+        for role, text in (("user", command), ("assistant", tr("chat.remember_saved", lang, name=self.character.display_name))):
             record = ChatRecord(time.time(), role, text, source="remember")
             self.chat.add_record(record)
             try:
@@ -768,6 +902,10 @@ class PetWindow(QWidget):
     @Slot()
     def _distill(self) -> None:
         if self.worker:
+            return
+        lang = normalize_lang(self.settings.language)
+        if self.offline:
+            self.chat.show_status(tr("chat.distill_offline", lang))
             return
         try:
             turns = tuple(self.history.recent_context())
@@ -827,6 +965,8 @@ class PetWindow(QWidget):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._closing = True
+        self._reveal_guard.stop()
+        self._reveal_anim.stop()
         if self.config_center.isVisible():
             self.config_center.close()
         self.chat_speech.stop()
@@ -848,6 +988,7 @@ class PetWindow(QWidget):
         self.dock.hide()
         self.tray.hide()
         self.bubble.hide()
+        self.offline_badge.hide()
         self.provider.close()
         if self.worker:
             self.worker.wait()

@@ -23,5 +23,6 @@
   "auto_start": false,
   "renderer_mode": "live2d",
   "gaze_tracking": true,
+  "language": "zh",
   "setup_completed": false
 }

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from ..ai.quota import QuotaSnapshot, format_quota, format_reset, window_label
 from ..history import ChatHistory, ChatRecord
 from ..emotion import parse_emotion
+from ..i18n import normalize_lang, tr
 
 STYLE = """
 QWidget { font: 13px "Microsoft YaHei UI"; color: #514568; }
@@ -45,6 +46,17 @@ QLabel#user { background: #8B6CE8; color: white; }
 QLabel#assistant { background: rgba(255,255,255,235); border: 1px solid #E0D6F7; }
 QLabel#meta { font-size: 11px; color: #897BA3; }
 QLabel#typing { font-size: 12px; color: #795BB7; }
+QFrame#offlineBanner {
+    background: rgba(243, 236, 255, 225);
+    border: 1px solid #D9C9F5;
+    border-radius: 12px;
+}
+QLabel#offlineText { font-size: 11px; color: #6B4DA8; }
+QPushButton#offlineLink {
+    font-size: 11px; color: #7752C8; background: rgba(255,255,255,210);
+    border: 1px solid #D5C5F4; border-radius: 9px; padding: 2px 8px;
+}
+QPushButton#offlineLink:hover { background: #EDE3FF; }
 """
 
 
@@ -65,6 +77,7 @@ class ChatPanel(QWidget):
     submitted = Signal(str)
     opened = Signal()
     distill_requested = Signal()
+    configure_ai_requested = Signal()
 
     def __init__(self, parent: QWidget, history: ChatHistory) -> None:
         super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -104,15 +117,29 @@ class ChatPanel(QWidget):
         self.distill_button.setToolTip("提炼本轮对话记忆")
         self.distill_button.clicked.connect(self.distill_requested.emit)
         self.clear_button = QPushButton("清空")
-        close = QPushButton("✕")
-        close.setToolTip("关闭聊天")
-        for button in (self.new_button, self.distill_button, self.clear_button, close):
+        self.close_button = QPushButton("✕")
+        self.close_button.setToolTip("关闭聊天")
+        for button in (self.new_button, self.distill_button, self.clear_button, self.close_button):
             header.addWidget(button)
         self.new_button.clicked.connect(self._new_session)
         self.clear_button.clicked.connect(self._clear)
-        close.clicked.connect(self.hide)
+        self.close_button.clicked.connect(self.hide)
         self.header.installEventFilter(self)
         layout.addWidget(self.header)
+
+        self.offline_banner = QFrame(objectName="offlineBanner")
+        banner_layout = QHBoxLayout(self.offline_banner)
+        banner_layout.setContentsMargins(10, 5, 8, 5)
+        banner_layout.setSpacing(6)
+        self.offline_label = QLabel("离线陪伴中 · 本地互动与记录正常可用", objectName="offlineText")
+        self.offline_label.setTextFormat(Qt.PlainText)
+        self.offline_config_button = QPushButton("配置 AI", objectName="offlineLink")
+        self.offline_config_button.setCursor(Qt.PointingHandCursor)
+        self.offline_config_button.clicked.connect(self.configure_ai_requested.emit)
+        banner_layout.addWidget(self.offline_label, 1)
+        banner_layout.addWidget(self.offline_config_button)
+        self.offline_banner.hide()
+        layout.addWidget(self.offline_banner)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -133,6 +160,9 @@ class ChatPanel(QWidget):
         self._settle = QTimer(self, singleShot=True, interval=16)
         self._settle.timeout.connect(self._scroll_down)
         self._offset: int | None = None
+        self._offline = False
+        self._lang = "zh"
+        self._display_name = ""
         self.status = QLabel(objectName="typing")
         self.status.hide()
         layout.addWidget(self.status)
@@ -149,17 +179,50 @@ class ChatPanel(QWidget):
         layout.addLayout(compose)
 
     def set_display_name(self, name: str) -> None:
-        self.setWindowTitle(f"和{name}聊天")
+        self._display_name = name
+        self.setWindowTitle(tr("chat.window_title", self._lang, name=name))
         self.name.setText(self.name.fontMetrics().elidedText(name, Qt.ElideRight, 60))
         self.name.setToolTip(name)
-        self.input.setPlaceholderText(f"和{name}说点什么…")
+        self.input.setPlaceholderText(tr("chat.placeholder", self._lang, name=name))
+
+    def retranslate(self, lang: str) -> None:
+        self._lang = normalize_lang(lang)
+        if self._display_name:
+            self.set_display_name(self._display_name)
+        self.new_button.setText(tr("chat.new_session", self._lang))
+        self.distill_button.setText(tr("chat.distill", self._lang))
+        self.distill_button.setToolTip(tr("chat.distill_tip", self._lang))
+        self.clear_button.setText(
+            tr("chat.clear_confirm" if self._clear_armed else "chat.clear", self._lang)
+        )
+        self.close_button.setToolTip(tr("chat.close_tip", self._lang))
+        self.earlier.setText(tr("chat.load_earlier", self._lang))
+        self.send_button.setText(tr("chat.send", self._lang))
+        self.offline_label.setText(tr("chat.offline_banner", self._lang))
+        self.offline_config_button.setText(tr("chat.configure_ai", self._lang))
+        if self._offline:
+            self.quota.setText(tr("offline.badge", self._lang))
 
     def set_history(self, history: ChatHistory) -> None:
         self._reset_clear()
         self.history = history
         self._reload()
 
+    def set_offline(self, offline: bool, reason: str = "") -> None:
+        self._offline = offline
+        self.offline_banner.setVisible(offline)
+        if reason:
+            self.offline_banner.setToolTip(reason)
+        if offline:
+            self.quota.setVisible(True)
+            self.quota.setText(tr("offline.badge", self._lang))
+            self.quota.setToolTip(reason or tr("offline.reason.default", self._lang))
+
     def set_quota(self, snapshot: QuotaSnapshot | None, local: bool) -> None:
+        if self._offline:
+            self.quota.setVisible(True)
+            self.quota.setText(tr("offline.badge", self._lang))
+            return
         self.quota.setVisible(local)
         self.quota.setText(format_quota(snapshot, compact=True))
         details = []

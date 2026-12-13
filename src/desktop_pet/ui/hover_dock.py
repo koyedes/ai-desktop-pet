@@ -3,6 +3,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, QR
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPaintEvent
 from PySide6.QtWidgets import QFrame, QPushButton, QVBoxLayout, QWidget
 
+from ..i18n import normalize_lang, tr
 from .settings_popover import SettingsPopover
 
 STYLE = """
@@ -65,6 +66,8 @@ class HoverDock(QWidget):
         self.pet = pet
         self.popover = popover
         self.setStyleSheet(STYLE)
+        self._lang = "zh"
+        self._locked = False
         self._tip = _DockTooltip(self)
         self._tip_button: QPushButton | None = None
         shell = QVBoxLayout(self)
@@ -101,11 +104,24 @@ class HoverDock(QWidget):
         for widget in (pet, self, popover):
             widget.installEventFilter(self)
 
+    def set_language(self, lang: str) -> None:
+        self._lang = normalize_lang(lang)
+        self.buttons["chat"].setAccessibleName(tr("dock.chat", self._lang))
+        self.buttons["pat"].setAccessibleName(tr("dock.pat", self._lang))
+        self.buttons["settings"].setAccessibleName(tr("dock.settings", self._lang))
+        self.buttons["lock"].setAccessibleName(
+            tr("dock.unlock" if self._locked else "dock.lock", self._lang)
+        )
+        self.buttons["quit"].setAccessibleName(tr("dock.quit", self._lang))
+        if self._tip_button is not None and self._tip.isVisible():
+            self._show_tip(self._tip_button)
+
     def set_locked(self, locked: bool) -> None:
+        self._locked = locked
         button = self.buttons["lock"]
         button.setChecked(locked)
         button.setText("🔒" if locked else "🔓")
-        tip = "解锁位置" if locked else "锁定位置"
+        tip = tr("dock.unlock" if locked else "dock.lock", self._lang)
         button.setAccessibleName(tip)
         if self._tip_button is button:
             self._show_tip(button)
@@ -153,6 +169,8 @@ class HoverDock(QWidget):
         if obj is self.popover:
             if kind == QEvent.Hide:
                 self.grace.start()
+            elif kind == QEvent.Resize and self.popover.isVisible():
+                self.place()
         elif kind == QEvent.Enter:
             self.hovered.add(obj)
             self.reveal()
@@ -208,8 +226,10 @@ class HoverDock(QWidget):
             self.hide()
 
     def open_settings(self) -> None:
+        self.popover._fit_height()
         self.reveal()
         self.popover.show()
+        self.place()
         self.popover.raise_()
 
     def toggle_settings(self) -> None:

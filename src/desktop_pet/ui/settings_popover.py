@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from ..ai.quota import QuotaSnapshot, format_reset, window_label
 from ..characters.presets import DEFAULT, PRESETS, personal
+from ..i18n import normalize_lang, tr
 from ..memory.base import MemorySource
 from ..memory.importer import read_cloud_file
 from ..memory.sync_bridge import export_sync_bundle, import_merged_memory
@@ -21,8 +22,9 @@ from ..renderers.registry import RENDERERS
 CHATGPT_MEMORY_URL = "https://chatgpt.com/#settings/Personalization"
 
 BACKENDS = [
-    ("codex_cli", "ChatGPT (Codex CLI)"), ("gemini", "Gemini"),
-    ("deepseek", "DeepSeek"), ("claude", "Claude"), ("openai", "OpenAI API"),
+    ("codex_cli", "ChatGPT (Codex CLI)"), ("offline", "离线陪伴模式"),
+    ("gemini", "Gemini"), ("deepseek", "DeepSeek"),
+    ("claude", "Claude"), ("openai", "OpenAI API"),
 ]
 
 STYLE = """
@@ -105,7 +107,8 @@ class SettingsPopover(QWidget):
         layout.setContentsMargins(20, 11, 20, 12)
         layout.setSpacing(4)
         header = QHBoxLayout()
-        header.addWidget(QLabel("快捷设置", objectName="title"))
+        self.title_label = QLabel("快捷设置", objectName="title")
+        header.addWidget(self.title_label)
         self.bond = QLabel(objectName="bond")
         header.addWidget(self.bond)
         header.addStretch()
@@ -120,7 +123,8 @@ class SettingsPopover(QWidget):
         grid = QGridLayout(self.quota_box)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(4)
-        grid.addWidget(QLabel("本地订阅额度", objectName="section"), 0, 0)
+        self.quota_title = QLabel("本地订阅额度", objectName="section")
+        grid.addWidget(self.quota_title, 0, 0)
         self.plan = QLabel("暂无数据", objectName="plan")
         grid.addWidget(self.plan, 0, 1, Qt.AlignLeft)
         self.refresh_button = QPushButton("↻", objectName="refresh")
@@ -163,7 +167,8 @@ class SettingsPopover(QWidget):
         self.web_memory_button.setToolTip("在默认浏览器中直达 ChatGPT 个性化记忆设置页")
         self.web_memory_button.clicked.connect(self._open_web_memory)
         options = QGridLayout()
-        options.addWidget(QLabel("陪伴互动", objectName="section"), 0, 0)
+        self.interact_label = QLabel("陪伴互动", objectName="section")
+        options.addWidget(self.interact_label, 0, 0)
         options.setSpacing(5)
         self.toggles: dict[str, QPushButton] = {}
         for i, (key, label, hint) in enumerate([
@@ -186,10 +191,13 @@ class SettingsPopover(QWidget):
 
         sizes = [(height, f"{label} {height}") for height, label in SIZES.items()]
         engines = [(key, name.removesuffix(" (预留)")) for key, name in RENDERERS]
+        self.section_labels: dict[str, QLabel] = {}
         for key, title, choices in [("renderer_mode", "渲染引擎", engines), ("scale_height", "桌宠尺寸", sizes)]:
             grid = QGridLayout()
             grid.setSpacing(4)
-            grid.addWidget(QLabel(title, objectName="section"), 0, 0)
+            sec = QLabel(title, objectName="section")
+            self.section_labels[key] = sec
+            grid.addWidget(sec, 0, 0)
             for i, chip in enumerate(self.make_chips(key, choices), 1):
                 if key == "renderer_mode":
                     chip.setToolTip(dict(RENDERERS)[choices[i-1][0]])
@@ -286,8 +294,18 @@ class SettingsPopover(QWidget):
         self.memory_status.setText(summary)
         self.memory_status.setToolTip(details)
 
+    def _fit_height(self) -> None:
+        if self.layout() is not None:
+            self.layout().invalidate()
+            self.layout().activate()
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16777215)
+        self.adjustSize()
+        self.setFixedHeight(self.sizeHint().height())
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        self._fit_height()
         self.refresh_requested.emit()
 
     def set_quota(self, snapshot: QuotaSnapshot | None) -> None:
@@ -312,10 +330,42 @@ class SettingsPopover(QWidget):
         for key, toggle in self.toggles.items():
             toggle.setChecked(bool(getattr(settings, key)))
         self.quota_box.setVisible(settings.active_provider == "codex_cli")
-        self.setFixedHeight(self.sizeHint().height())
+        self.retranslate(settings.language)
         for key, buttons in self.chips.items():
             for value, chip in buttons.items():
                 chip.setChecked(getattr(settings, key) == value)
+
+    def retranslate(self, lang: str) -> None:
+        code = normalize_lang(lang)
+        self.title_label.setText(tr("popover.title", code))
+        self.quota_title.setText(tr("popover.quota_title", code))
+        self.refresh_button.setToolTip(tr("popover.quota_refresh", code))
+        self.interact_label.setText(tr("popover.section_interact", code))
+        toggle_keys = {
+            "prefetch_pat_replies": "popover.toggle.prefetch",
+            "idle_breathing": "popover.toggle.breath",
+            "gaze_tracking": "popover.toggle.gaze",
+            "care_reminder_minutes": "popover.toggle.care",
+            "auto_start": "popover.toggle.autostart",
+        }
+        for key, tr_key in toggle_keys.items():
+            if key in self.toggles:
+                self.toggles[key].setText(tr(tr_key, code))
+        self.section_labels["renderer_mode"].setText(tr("popover.section_renderer", code))
+        self.section_labels["scale_height"].setText(tr("popover.section_size", code))
+        for mode in ("portrait_25d", "iki", "live2d"):
+            if mode in self.chips.get("renderer_mode", {}):
+                self.chips["renderer_mode"][mode].setText(tr(f"popover.renderer.{mode}", code))
+        for size in (200, 280, 360):
+            if size in self.chips.get("scale_height", {}):
+                self.chips["scale_height"][size].setText(tr(f"popover.size.{size}", code))
+        self.center_button.setText(tr("popover.open_center", code))
+        self.sync_button.setText(tr("memory.sync_btn", code))
+        self.import_button.setText(tr("memory.import_btn", code))
+        self.export_button.setText(tr("memory.export_btn", code))
+        self.web_memory_button.setText(tr("memory.web_btn", code))
+        self.folder_button.setText(tr("memory.folder_btn", code))
+        self._fit_height()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key_Escape:

@@ -14,6 +14,7 @@ from ..ai.quota import QuotaSnapshot, format_reset, window_label
 from ..characters.presets import personal, workspace
 from ..characters.models import CharacterProfile
 from ..health import check_environment, codex_status
+from ..i18n import LANGUAGES, normalize_lang, tr
 from ..settings import CODEX_MODELS, REASONING_EFFORTS, ROOT, Settings
 from .settings_popover import BACKENDS, SettingsPopover
 
@@ -21,6 +22,7 @@ TABS = {"ai": "🧠  AI 与模型", "paths": "🎭  角色与路径",
         "memory": "📚  记忆与同步", "health": "🩺  环境体检与重置"}
 PROVIDER_HINTS = {
     "codex_cli": "使用本机已登录的 Codex 回复和提炼记忆，消耗本机订阅额度。",
+    "offline": "纯本地桌宠模式，无需任何 AI 终端或 API；保留触摸互动、好感度养成与本地聊天记录。",
     "gemini": "使用 Google 的 Gemini 模型，适合日常问答。",
     "deepseek": "使用 DeepSeek 模型，适合一起梳理复杂问题。",
     "claude": "使用 Anthropic 的 Claude 模型，适合阅读和写作。",
@@ -101,6 +103,9 @@ class ConfigCenterDialog(QWidget):
         self.popover, self.apply_changes = popover, apply
         self.fields: dict[str, QLineEdit] = {}
         self.tabs: dict[str, QPushButton] = {}
+        self._bound_text: list[tuple[QWidget, str]] = []
+        self._bound_placeholder: list[tuple[QLineEdit, str]] = []
+        self._last_snapshot: QuotaSnapshot | None = None
         self.stack = QStackedWidget()
         self.status = label("修改后自动保存到本机。")
         self.heading = label("", "title")
@@ -115,11 +120,12 @@ class ConfigCenterDialog(QWidget):
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
         rail = QFrame(objectName="rail")
-        rail.setFixedWidth(174)
+        rail.setFixedWidth(192)
         nav = QVBoxLayout(rail)
-        nav.setContentsMargins(12, 22, 12, 18)
+        nav.setContentsMargins(14, 22, 12, 18)
         nav.setSpacing(7)
-        nav.addWidget(label("  配置中心", "title"))
+        self.sidebar_title = label("配置中心", "title")
+        nav.addWidget(self.sidebar_title)
         nav.addSpacing(15)
         shell.addWidget(rail)
         main = QVBoxLayout()
@@ -146,16 +152,28 @@ class ConfigCenterDialog(QWidget):
             scroll.setWidget(page)
             self.stack.addWidget(scroll)
         nav.addStretch()
-        nav.addWidget(label("  桌面陪伴  ·  V5"))
+        nav.addWidget(self._tr_label("center.footer"))
         for button in self.findChildren(QPushButton):
             button.setCursor(Qt.PointingHandCursor)
         self.sync()
         self.select_tab("ai")
 
+    def _tr_label(self, key: str, style: str = "hint") -> QLabel:
+        widget = label(tr(key, self.settings.language), style)
+        self._bound_text.append((widget, key))
+        return widget
+
+    def _tr_button(self, key: str, object_name: str = "") -> QPushButton:
+        button = QPushButton(tr(key, self.settings.language), objectName=object_name)
+        self._bound_text.append((button, key))
+        return button
+
     def select_tab(self, tab: str) -> None:
         self._disarm()
-        self.status.setText("修改后自动保存到本机。")
-        self.heading.setText(TABS[tab].split("  ", 1)[1])
+        self._current_tab = tab
+        code = normalize_lang(self.settings.language)
+        self.status.setText(tr("center.autosave", code))
+        self.heading.setText(tr(f"center.tab.{tab}", code).split("  ", 1)[-1])
         self.stack.setCurrentIndex(list(TABS).index(tab))
         for key, button in self.tabs.items():
             button.setChecked(key == tab)
@@ -214,7 +232,8 @@ class ConfigCenterDialog(QWidget):
 
     def _ai(self, layout: QVBoxLayout) -> None:
         top = card(layout)
-        top.addWidget(label("选择回复助手", "section"))
+        self.backend_section_label = label("选择回复助手", "section")
+        top.addWidget(self.backend_section_label)
         self.aliases = workspace.ALIASES if personal(self.character.id) else {}
         self.backends = BACKENDS
         if personal(self.character.id):
@@ -228,30 +247,31 @@ class ConfigCenterDialog(QWidget):
         codex = QVBoxLayout(self.codex_panel)
         codex.setContentsMargins(0, 0, 0, 0)
         program = card(codex)
-        program.addWidget(label("Codex 程序路径", "section"))
-        program.addWidget(label("留空会在每台电脑上自动查找，也可以指定 codex.exe。"))
+        program.addWidget(self._tr_label("center.codex_path_title", "section"))
+        program.addWidget(self._tr_label("center.codex_path_desc"))
         self.codex_path = self._field("codex_path", "自动查找 codex.exe")
-        self.detect_button = QPushButton("🔍 自动检测")
+        self._bound_placeholder.append((self.codex_path, "center.codex_path_ph"))
+        self.detect_button = self._tr_button("center.detect")
         self.detect_button.clicked.connect(self._detect)
-        browse = QPushButton("📂 浏览…")
+        browse = self._tr_button("center.browse_ellipsis")
         browse.clicked.connect(lambda: self._browse("codex_path"))
         program.addLayout(row(self.codex_path, self.detect_button, browse))
         self.codex_badge = label("")
         program.addWidget(self.codex_badge)
         self.codex_path.textChanged.connect(self._badge)
         model = card(codex)
-        model.addWidget(label("Codex 模型", "section"))
-        model.addWidget(label("轻快适合闲聊，高配适合复杂任务。跟随默认会使用本机设置。"))
+        model.addWidget(self._tr_label("center.codex_model_title", "section"))
+        model.addWidget(self._tr_label("center.codex_model_desc"))
         self._chips(model, "codex_model", [("", "跟随本机默认"), *CODEX_MODELS[1:]], 2)
-        model.addWidget(label("思考深度", "section"))
-        model.addWidget(label("快速更快给出回复，标准会多花一点时间思考。"))
+        model.addWidget(self._tr_label("center.reasoning_title", "section"))
+        model.addWidget(self._tr_label("center.reasoning_desc"))
         self._chips(model, "codex_reasoning_effort", REASONING_EFFORTS, 3)
         quota = card(codex)
         self.plan = label("本机订阅额度", "section")
-        refresh = QPushButton("↻ 刷新额度")
+        refresh = self._tr_button("center.quota_refresh")
         refresh.clicked.connect(self.popover.refresh_requested.emit)
         quota.addLayout(row(self.plan, refresh))
-        quota.addWidget(label("从本机最近的 Codex 会话读取剩余额度，登录并使用后才有数据。"))
+        quota.addWidget(self._tr_label("center.quota_desc"))
         self.quota_rows = []
         for _ in range(2):
             text = label("")
@@ -264,25 +284,41 @@ class ConfigCenterDialog(QWidget):
         self.set_quota(None)
         layout.addWidget(self.codex_panel)
 
+        self.offline_panel = QWidget()
+        offline_box = QVBoxLayout(self.offline_panel)
+        offline_box.setContentsMargins(0, 0, 0, 0)
+        offline_card = card(offline_box)
+        self.offline_title_label = label("离线陪伴模式 · 开箱即用", "section")
+        self.offline_desc_label = label(
+            "无需安装 Codex CLI，也无需填写任何 API Key。你可以正常使用 7 区域触摸互动、"
+            "好感度升级解锁台词、本地预设陪聊、/记住 手动记事，以及此前缓存的本地数据。"
+        )
+        self.offline_tip_label = label("桌宠右上角会显示柔和的「离线中」小徽章，随时点它即可回来接入 AI。")
+        offline_card.addWidget(self.offline_title_label)
+        offline_card.addWidget(self.offline_desc_label)
+        offline_card.addWidget(self.offline_tip_label)
+        layout.addWidget(self.offline_panel)
+
         self.api_panel = QWidget()
         api = QVBoxLayout(self.api_panel)
         api.setContentsMargins(0, 0, 0, 0)
         form = card(api)
-        form.addWidget(label("API 配置 · 预留", "section"))
-        form.addWidget(label("四个预留助手共用一组设置。保存时不会连接服务商。"))
+        form.addWidget(self._tr_label("center.api_title", "section"))
+        form.addWidget(self._tr_label("center.api_desc"))
         fields = QGridLayout()
         fields.setColumnStretch(1, 1)
-        for i, (key, title, hint) in enumerate([
-            ("api_base_url", "API 地址（Base URL）", "服务商提供的接口地址"),
-            ("api_key", "API Key（密钥）", "服务商提供的个人密钥"),
-            ("api_model", "模型名称", "填写服务商列出的模型编号"),
+        for i, (key, title_key, ph_key) in enumerate([
+            ("api_base_url", "center.api_base_url", "center.api_base_url_ph"),
+            ("api_key", "center.api_key", "center.api_key_ph"),
+            ("api_model", "center.api_model", "center.api_model_ph"),
         ]):
-            fields.addWidget(QLabel(title, objectName="section"), i, 0)
-            edit = self._field(key, hint)
+            fields.addWidget(self._tr_label(title_key, "section"), i, 0)
+            edit = self._field(key, tr(ph_key, self.settings.language))
+            self._bound_placeholder.append((edit, ph_key))
             fields.addWidget(edit, i, 1)
         form.addLayout(fields)
         self.fields["api_key"].setEchoMode(QLineEdit.Password)
-        form.addWidget(label("密钥仅在本机配置文件中明文保存。请勿分享该文件，迁移前先清空密钥。"))
+        form.addWidget(self._tr_label("center.api_security"))
         self.prefer_button = QPushButton()
         self.prefer_button.clicked.connect(self._prefer)
         form.addWidget(self.prefer_button)
@@ -291,16 +327,27 @@ class ConfigCenterDialog(QWidget):
     def preview_backend(self, key: str) -> None:
         self.backend = key
         codex = key == "codex_cli"
+        offline = key == "offline"
+        reserved = not codex and not offline
         self.codex_panel.setVisible(codex)
-        self.api_panel.setVisible(not codex)
+        self.offline_panel.setVisible(offline)
+        self.api_panel.setVisible(reserved)
+        code = normalize_lang(self.settings.language)
         current = self.popover.chips["active_provider"][self.settings.active_provider].text()
-        self.backend_hint.setText(PROVIDER_HINTS[key] if codex else
-                                  f"{self.aliases.get(key, '')}{PROVIDER_HINTS[key]} 此功能预留中。当前首选为{current}。")
+        hint_text = tr(f"provider_hint.{key}", code)
+        if codex or offline:
+            self.backend_hint.setText(hint_text)
+        else:
+            self.backend_hint.setText(
+                f"{self.aliases.get(key, '')}{hint_text} ({current})" if code != "zh"
+                else f"{self.aliases.get(key, '')}{hint_text} 此功能预留中。当前首选为{current}。"
+            )
         for provider, chip in self.popover.chips["active_provider"].items():
-            chip.setStyleSheet("border:2px solid #9770D9" if provider == key and not codex else "")
-        self.prefer_button.setVisible(key != self.settings.active_provider)
-        self.prefer_button.setText(f"首选{dict(self.backends)[key]}（暂时仅本地回复）")
-        if not codex and self.isVisible():
+            chip.setStyleSheet("border:2px solid #9770D9" if provider == key and reserved else "")
+        self.prefer_button.setVisible(reserved and key != self.settings.active_provider)
+        if reserved:
+            self.prefer_button.setText(f"首选{dict(self.backends)[key]}（暂时仅离线陪伴）")
+        if reserved and self.isVisible():
             self.status.setText(f"正在配置{dict(self.backends)[key]}，接口暂未启用。")
 
     def _prefer(self) -> None:
@@ -309,8 +356,11 @@ class ConfigCenterDialog(QWidget):
             self.status.setText("已设为首选。接口预留期间只使用本地回复。")
 
     def _badge(self) -> None:
+        code = normalize_lang(self.settings.language)
         path = codex_status(Settings(codex_path=self.codex_path.text()), self.root)
-        self.codex_badge.setText(f"✅ 已检测到 {path.name}" if path else "⚠️ 未检测到，可点浏览指定")
+        self.codex_badge.setText(
+            tr("center.badge_found", code, name=path.name) if path else tr("center.badge_missing", code)
+        )
         self.codex_badge.setToolTip(str(path or ""))
         self.codex_badge.setStyleSheet("color:#23775E" if path else "color:#A46113")
 
@@ -324,41 +374,56 @@ class ConfigCenterDialog(QWidget):
         self._badge()
 
     def set_quota(self, snapshot: QuotaSnapshot | None) -> None:
-        self.plan.setText(f"{snapshot.plan_type.title()} 订阅额度" if snapshot else "本机订阅额度")
+        self._last_snapshot = snapshot
+        code = normalize_lang(self.settings.language)
+        self.plan.setText(
+            f"{snapshot.plan_type.title()} · {tr('center.quota_title', code)}" if snapshot
+            else tr("center.quota_title", code)
+        )
         windows = (snapshot.primary, snapshot.secondary) if snapshot else (None, None)
         for i, (text, bar) in enumerate(self.quota_rows):
             window = windows[i]
             pct = round(window.remaining_pct) if window else 0
             bar.setValue(pct)
-            period = window_label(window.window_minutes) if window else ("5h", "7天")[i]
-            text.setText(f"{period} 剩余 {pct}%   ·   {format_reset(window.resets_at)}" if window
-                         else f"{period} 暂无数据")
+            period = window_label(window.window_minutes) if window else ("5h", "7d" if code == "en" else "7天")[i]
+            text.setText(
+                tr("center.quota_left", code, period=period, pct=pct, reset=format_reset(window.resets_at))
+                if window else tr("center.quota_none", code, period=period)
+            )
 
     def _paths(self, layout: QVBoxLayout) -> None:
+        lang_card = card(layout)
+        self.lang_section_label = label("🌐 界面语言 / Language / 言語", "section")
+        self.lang_hint_label = label("实时切换界面与离线互动语言（不影响你与 AI 的自由对话语言）。")
+        lang_card.addWidget(self.lang_section_label)
+        lang_card.addWidget(self.lang_hint_label)
+        self._chips(lang_card, "language", LANGUAGES, 3)
+
         profile = card(layout)
         name = self._field("display_name", "显示在桌宠和聊天窗口的名字")
+        self._bound_placeholder.append((name, "center.display_name_ph"))
         name.setMaxLength(24)
-        profile.addLayout(row(label("角色显示名称", "section"), name))
-        restore = QPushButton("↺ 恢复默认人格")
+        profile.addLayout(row(self._tr_label("center.display_name_title", "section"), name))
+        restore = self._tr_button("center.persona_restore")
         restore.clicked.connect(self._restore_persona)
-        profile.addLayout(row(label("人格设定（Prompt）", "section"), restore))
-        profile.addWidget(label("告诉助手怎么称呼你、用什么语气说话。清空后使用角色默认设定。"))
+        profile.addLayout(row(self._tr_label("center.persona_title", "section"), restore))
+        profile.addWidget(self._tr_label("center.persona_desc"))
         self.persona = QPlainTextEdit(objectName="custom_persona_prompt")
         self.persona.setFixedHeight(100)
         self.persona.textChanged.connect(lambda: self.persona_timer.start())
         profile.addWidget(self.persona)
-        layout.addWidget(label("路径从桌宠文件夹开始计算。选择内置文件夹后，整包搬家仍能找到它。"))
+        layout.addWidget(self._tr_label("center.paths_intro"))
         self.path_buttons = {}
         for key, (title, hint) in PATHS.items():
             group = card(layout)
-            default = QPushButton("↺ 默认")
+            default = self._tr_button("center.btn_default")
             default.clicked.connect(lambda _, k=key: self._default_path(k))
-            group.addLayout(row(label(title, "section"), default))
-            group.addWidget(label(hint))
+            group.addLayout(row(self._tr_label(f"path.{key}.title", "section"), default))
+            group.addWidget(self._tr_label(f"path.{key}.hint"))
             edit = self._field(key, getattr(Settings, key) or "可选择 .md 或 .txt 文件")
-            browse = QPushButton("📂 浏览")
+            browse = self._tr_button("center.btn_browse")
             browse.clicked.connect(lambda _, k=key: self._browse(k))
-            launch = QPushButton("📁 打开")
+            launch = self._tr_button("center.btn_open")
             launch.clicked.connect(lambda _, k=key: self._open_path(k))
             group.addLayout(row(edit, browse, launch))
             self.path_buttons[key] = (browse, launch, default)
@@ -420,34 +485,34 @@ class ConfigCenterDialog(QWidget):
     def _memory(self, layout: QVBoxLayout) -> None:
         panel = self.popover
         layout.addWidget(panel.memory_status)
-        for button, hint in [
-            (panel.sync_button, "读取本机 Codex 记忆并更新快照，不会修改原文件。"),
-            (panel.import_button, "先备份旧记忆，再导入剪贴板中的文字，剪贴板为空时可选文件。"),
-            (panel.export_button, "将记忆和笔记复制到剪贴板，请先检查隐私再自行粘贴到网页。"),
-            (panel.web_memory_button, "在默认浏览器里查看或管理 ChatGPT 保存的记忆。"),
-            (panel.folder_button, "在文件管理器中查看笔记、快照和备份。"),
+        for button, hint_key in [
+            (panel.sync_button, "memory.sync_hint"),
+            (panel.import_button, "memory.import_hint"),
+            (panel.export_button, "memory.export_hint"),
+            (panel.web_memory_button, "memory.web_hint"),
+            (panel.folder_button, "memory.folder_hint"),
         ]:
             group = card(layout)
             group.addWidget(button)
-            group.addWidget(label(hint))
+            group.addWidget(self._tr_label(hint_key))
 
     def _health(self, layout: QVBoxLayout) -> None:
-        self.check_button = QPushButton("🔍 重新体检")
+        self.check_button = self._tr_button("center.recheck")
         self.check_button.clicked.connect(self.refresh_health)
         self.health_summary = label("", "section")
         layout.addLayout(row(self.health_summary, self.check_button))
         self.results = card(layout)
         self.health_rows = {}
         migration = card(layout)
-        migration.addWidget(label("如何迁移到其他电脑", "section"))
-        launcher = "DesktopPet.exe，登录 Codex" if getattr(sys, "frozen", False) else "start_pet.bat，按提示安装依赖并登录 Codex"
-        migration.addWidget(label(f"退出桌宠，清空密钥，复制整个文件夹。在新电脑上双击 {launcher}。"
-                                  "外部路径和开机自启需重新指定。"))
-        migration.addWidget(label("分享给别人前，请移除私人聊天、记忆、陪伴数据和个人配置。"))
+        migration.addWidget(self._tr_label("center.migration_title", "section"))
+        self._launcher_name = "DesktopPet.exe" if getattr(sys, "frozen", False) else "start_pet.bat"
+        self.migration_desc_label = label("")
+        migration.addWidget(self.migration_desc_label)
+        migration.addWidget(self._tr_label("center.migration_privacy"))
         self.reset_button = QPushButton(objectName="reset")
         self.reset_button.clicked.connect(self._reset)
         layout.addWidget(self.reset_button)
-        layout.addWidget(label("恢复默认会清空密钥和自定义配置，保留聊天、记忆和陪伴数据。"))
+        layout.addWidget(self._tr_label("center.reset_hint"))
 
     def refresh_health(self) -> None:
         while self.results.count():
@@ -457,7 +522,10 @@ class ConfigCenterDialog(QWidget):
         self.health_rows.clear()
         checks = check_environment(self.settings, self.character, self.root)
         issues = sum(c.level != "ok" for c in checks)
-        self.health_summary.setText(f"有 {issues} 项需要查看" if issues else "环境检查通过")
+        code = normalize_lang(self.settings.language)
+        self.health_summary.setText(
+            tr("pet.health_issues", code, count=issues) if issues else tr("pet.health_ok", code)
+        )
         colors = {"ok": ("✅", "#207356"), "warning": ("⚠️", "#986012"), "error": ("❌", "#AA3650")}
         for check in checks:
             mark, color = colors[check.level]
@@ -468,7 +536,7 @@ class ConfigCenterDialog(QWidget):
             text.setStyleSheet(f"color:{color}")
             line.addWidget(text, 1)
             if check.level != "ok":
-                fix = QPushButton("去设置")
+                fix = QPushButton(tr("pet.health_fix", code))
                 fix.clicked.connect(lambda _, c=check: self._go_to_check(c.key, c.tab))
                 line.addWidget(fix)
             self.results.addWidget(item)
@@ -488,12 +556,12 @@ class ConfigCenterDialog(QWidget):
 
     def _disarm(self) -> None:
         self.reset_timer.stop()
-        self.reset_button.setText("↺ 一键恢复出厂默认配置")
+        self.reset_button.setText(tr("pet.reset_button", self.settings.language))
 
     def _reset(self) -> None:
         if not self.reset_timer.isActive():
             self.reset_timer.start()
-            self.reset_button.setText("再点一次确认恢复默认配置")
+            self.reset_button.setText(tr("pet.reset_confirm", self.settings.language))
             self.status.setText("再次点击会重置设置并清空密钥，等待 5 秒可取消。")
             return
         self._disarm()
@@ -504,13 +572,53 @@ class ConfigCenterDialog(QWidget):
             self.refresh_health()
             self.status.setText("已恢复默认配置，聊天和记忆仍保留。立绘重启后更新。")
 
+    def retranslate(self, lang: str) -> None:
+        code = normalize_lang(lang)
+        self.setWindowTitle(tr("center.window_title", code))
+        self.sidebar_title.setText(tr("center.sidebar_title", code).strip())
+        self.done_button.setText(tr("center.done", code))
+        for widget, key in self._bound_text:
+            widget.setText(tr(key, code))
+        for edit, key in self._bound_placeholder:
+            edit.setPlaceholderText(tr(key, code))
+        for key, button in self.tabs.items():
+            button.setText(tr(f"center.tab.{key}", code))
+        current_tab = getattr(self, "_current_tab", "ai")
+        self.heading.setText(tr(f"center.tab.{current_tab}", code).split("  ", 1)[-1])
+        self.backend_section_label.setText(tr("center.section_backend", code))
+        self.offline_title_label.setText(tr("center.offline_title", code))
+        self.offline_desc_label.setText(tr("center.offline_desc", code))
+        self.offline_tip_label.setText(tr("center.offline_tip", code))
+        self.lang_section_label.setText(tr("center.section_language", code))
+        self.lang_hint_label.setText(tr("center.language_hint", code))
+        self.migration_desc_label.setText(tr("center.migration_desc", code, launcher=self._launcher_name))
+        for key, chip in self.popover.chips.get("active_provider", {}).items():
+            if personal(self.character.id) and code == "zh" and key != "offline":
+                name = self.settings.display_name.strip() or self.character.display_name
+                title = dict(BACKENDS)[key]
+                chip.setText(f"{name} Codex CLI" if key == "codex_cli"
+                             else f"{self.aliases.get(key, '')} {title}".strip())
+            else:
+                chip.setText(tr(f"backend.{key}", code))
+        for key, chip in self.popover.chips.get("codex_model", {}).items():
+            chip.setText(tr(f"model.{key or 'default'}", code))
+        for key, chip in self.popover.chips.get("codex_reasoning_effort", {}).items():
+            chip.setText(tr(f"effort.{key or 'default'}", code))
+        self._badge()
+        self.set_quota(self._last_snapshot)
+        self.preview_backend(getattr(self, "backend", self.settings.active_provider))
+        if not self.reset_timer.isActive():
+            self.reset_button.setText(tr("pet.reset_button", code))
+        if current_tab == "health" or self.health_rows:
+            self.refresh_health()
+
     def sync(self) -> None:
         for key, field in self.fields.items():
             value = getattr(self.settings, key)
             field.setText(value or (self.character.display_name if key == "display_name" else ""))
         self._show_persona()
         self._badge()
-        self.preview_backend(self.settings.active_provider)
+        self.retranslate(self.settings.language)
         self.popover.sync(self.settings)
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -523,3 +631,9 @@ class ConfigCenterDialog(QWidget):
         if not self.settings.setup_completed:
             self.save_changes({"setup_completed": True})
         super().closeEvent(event)
+        parent = self.parentWidget()
+        if parent is not None and parent.isVisible():
+            parent.raise_()
+            badge = getattr(parent, "offline_badge", None)
+            if badge is not None and badge.isVisible():
+                badge.raise_()

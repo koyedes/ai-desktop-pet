@@ -194,8 +194,9 @@ class SettingsTests(unittest.TestCase):
                 return {c.key: c for c in check_environment(settings, YOUYOU, root)}
 
             missing = checks()
-            for key in ("ai", "live2d", "art"):
+            for key in ("live2d", "art"):
                 self.assertTrue(missing[key].critical)
+            self.assertEqual(missing["ai"].level, "warning")
             for directory in ("chats", "notes", "stats"):
                 self.assertEqual(list((root / directory).iterdir()), [])
             (root / "images").mkdir()
@@ -211,8 +212,10 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(Path(create_provider(settings, YOUYOU, root).path), root / "bin/codex.exe")
             settings.memory_dir = "web/index.html"
             self.assertTrue(checks()["memory_dir"].critical)
+            settings.active_provider = "offline"
+            self.assertEqual(checks()["ai"].level, "ok")
             settings.active_provider = "openai"
-            self.assertTrue(checks()["ai"].critical)
+            self.assertEqual(checks()["ai"].level, "warning")
             settings.api_key, settings.api_model, settings.api_base_url = "private", "test", "https://example.test"
             self.assertEqual(checks()["ai"].level, "warning")
             self.assertNotIn("private", repr(settings))
@@ -726,3 +729,41 @@ class AvatarTests(unittest.TestCase):
             angles.append(rig.swing)
         self.assertLess(min(angles), 0)
         self.assertAlmostEqual(rig.swing, 0.0, places=2)
+
+
+class OfflineModeTests(unittest.TestCase):
+    def test_offline_detection_and_presets(self):
+        from desktop_pet.offline import (
+            PatReplyCache, is_offline_mode, offline_chat_reply,
+            pick_pat_reply, pick_zone_reply,
+        )
+        from desktop_pet.zones import TouchZone
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            self.assertTrue(is_offline_mode(Settings(active_provider="offline"), root))
+            self.assertTrue(is_offline_mode(Settings(active_provider="codex_cli", codex_path="missing.exe"), root))
+            exe = root / "codex.exe"
+            exe.touch()
+            self.assertFalse(is_offline_mode(Settings(active_provider="codex_cli", codex_path="codex.exe"), root))
+
+            # Disk-backed pat reply cache survives reloads
+            cache = PatReplyCache("chatgpt", root)
+            cache.push("[happy] 缓存台词一")
+            cache.push("[clingy] 缓存台词二")
+            reloaded = PatReplyCache("chatgpt", root)
+            self.assertEqual(len(reloaded), 2)
+            self.assertEqual(reloaded.pop(), "[happy] 缓存台词一")
+            self.assertEqual(PatReplyCache("chatgpt", root).pop(), "[clingy] 缓存台词二")
+            self.assertIsNone(PatReplyCache("chatgpt", root).pop())
+
+            # Tiered pat & zone replies + keyword chat
+            state = CompanionState(pat_count=12, affinity_points=80)
+            pat1 = pick_pat_reply("ChatGPT", state)
+            pat2 = pick_pat_reply("ChatGPT", state, last_reply=pat1)
+            self.assertNotEqual(pat1, pat2)
+            zone_reply = pick_zone_reply(TouchZone.CHEEK, "ChatGPT", state, ("基础回复",))
+            self.assertTrue(zone_reply)
+            chat_reply = offline_chat_reply("好感度现在多少呀？", "ChatGPT", state)
+            self.assertIn("Lv.3 贴贴", chat_reply)
+            self.assertIn("12", chat_reply)

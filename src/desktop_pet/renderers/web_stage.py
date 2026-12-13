@@ -158,7 +158,8 @@ class Live2DRenderer(WebStageAdapter):
             dx, dy = round(rect.width()*.032), round(rect.height()*.032)
             self.view.setGeometry(rect.adjusted(-dx, -dy, dx, dy))
 
-    def attach(self, parent: QWidget, failed: Callable[[], None]) -> None:
+    def attach(self, parent: QWidget, failed: Callable[[], None],
+               on_ready: Callable[[], None] | None = None) -> None:
         url = self.start_server()
         view = self.view = QWebEngineView(parent)
         view.setAttribute(Qt.WA_TranslucentBackground)
@@ -167,7 +168,7 @@ class Live2DRenderer(WebStageAdapter):
         view.page().setBackgroundColor(QColor(Qt.transparent))
         self.set_geometry(parent.contentsRect())
         self.send_script = view.page().runJavaScript
-        probe = QTimer(view, interval=100)
+        probe = QTimer(view, interval=40)
         deadline = QTimer(view, interval=15000, singleShot=True)
 
         def fail(*details):
@@ -187,6 +188,8 @@ class Live2DRenderer(WebStageAdapter):
                 for method, args in self._pending.items():
                     self._send(method, *args)
                 self._pending.clear()
+                if on_ready is not None:
+                    on_ready()
                 parent.update()
 
         def check():

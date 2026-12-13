@@ -50,6 +50,7 @@ def main() -> int:
     except OSError:
         logging.basicConfig(level=logging.WARNING)
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
     settings = Settings.load()
     profile = PRESETS.get(settings.active_character)
     app.setApplicationName(settings.display_name or (profile.display_name if profile else "DesktopPet"))

@@ -41,10 +41,45 @@ ZONE_REACTIONS = {
     TouchZone.LEG: ZoneReaction(TouchZone.LEG, "小腿", Emotion.HAPPY, "poke",
                                 ("一起活动一下吧！", "休息一会儿，走两步吧。")),
 }
+
+ZONE_REACTIONS_JA = {
+    TouchZone.HORN: ZoneReaction(TouchZone.HORN, "角・髪", Emotion.SHY, "dodge",
+                                 ("きゃっ、そこ触るとくすぐったいよ～", "髪が乱れちゃった、直して？")),
+    TouchZone.CHEEK: ZoneReaction(TouchZone.CHEEK, "ほっぺ", Emotion.CLINGY, "poke",
+                                  ("えへへ、ほっぺ柔らかい？", "にっこり笑顔をあげるね！")),
+    TouchZone.WING: ZoneReaction(TouchZone.WING, "つばさ", Emotion.HAPPY, "poke",
+                                 ("羽をぱたぱた～一緒に伸びしようよ！", "よしっ、元気パワー送るね！")),
+    TouchZone.CHEST: ZoneReaction(TouchZone.CHEST, "むね", Emotion.SHY, "poke",
+                                  ("{name}に何か用かな？", "ゆっくり話してね、聞いてるよ。")),
+    TouchZone.TAIL: ZoneReaction(TouchZone.TAIL, "しっぽ", Emotion.SHY, "dodge",
+                                 ("わっ、しっぽ捕まえちゃダメ～", "ちょっと横にずれるね～")),
+    TouchZone.LEG: ZoneReaction(TouchZone.LEG, "あし", Emotion.HAPPY, "poke",
+                                ("少し体を動かそうよ！", "休憩して軽く歩こうね。")),
+}
+
+ZONE_REACTIONS_EN = {
+    TouchZone.HORN: ZoneReaction(TouchZone.HORN, "Horns", Emotion.SHY, "dodge",
+                                 ("Eep, that tickles! Be gentle~", "Hey, you brushed my hair!")),
+    TouchZone.CHEEK: ZoneReaction(TouchZone.CHEEK, "Cheek", Emotion.CLINGY, "poke",
+                                  ("Hehe, squishy cheeks~", "Here's a big smile for you!")),
+    TouchZone.WING: ZoneReaction(TouchZone.WING, "Wings", Emotion.HAPPY, "poke",
+                                 ("Flap flap~ let's stretch together!", "Sending you a boost of energy!")),
+    TouchZone.CHEST: ZoneReaction(TouchZone.CHEST, "Outfit", Emotion.SHY, "poke",
+                                  ("Need {name} for something?", "Take your time, I'm listening.")),
+    TouchZone.TAIL: ZoneReaction(TouchZone.TAIL, "Tail", Emotion.SHY, "dodge",
+                                 ("Whoa, almost caught my tail!", "Scooting over a tiny bit~")),
+    TouchZone.LEG: ZoneReaction(TouchZone.LEG, "Legs", Emotion.HAPPY, "poke",
+                                ("Let's get up and move around!", "Time for a quick stretch break!")),
+}
+
 _LOCAL = workspace.zone_reactions() if workspace else {}
 
 
-def reactions_for(character_id: str) -> dict[TouchZone, ZoneReaction]:
+def reactions_for(character_id: str, lang: str = "zh") -> dict[TouchZone, ZoneReaction]:
+    if lang == "ja":
+        return ZONE_REACTIONS_JA
+    if lang == "en":
+        return ZONE_REACTIONS_EN
     return _LOCAL if personal(character_id) else ZONE_REACTIONS
 
 
