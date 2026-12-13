@@ -395,6 +395,8 @@ class ConfigCenterDialog(QWidget):
             self.status.setText(tr("center.saved", self.settings.language))
 
     def _badge(self) -> None:
+        if getattr(self, "backend", self.settings.active_provider) != "codex_cli":
+            return
         code = normalize_lang(self.settings.language)
         path = codex_status(Settings(codex_path=self.codex_path.text()), self.root)
         self.codex_badge.setText(
@@ -725,15 +727,15 @@ class ConfigCenterDialog(QWidget):
         self.preview_backend(getattr(self, "backend", self.settings.active_provider))
         if not self.reset_timer.isActive():
             self.reset_button.setText(tr("pet.reset_button", code))
-        if current_tab == "health" or self.health_rows:
+        if current_tab == "health":
             self.refresh_health()
 
     def sync(self) -> None:
+        self.backend = self.settings.active_provider
         for key, field in self.fields.items():
             value = getattr(self.settings, key)
             field.setText(value or (self.character.display_name if key == "display_name" else ""))
         self._show_persona()
-        self._badge()
         self._rebuild_character_chips()
         self.retranslate(self.settings.language)
         self.popover.sync(self.settings)

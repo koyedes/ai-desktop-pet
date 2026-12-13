@@ -903,6 +903,9 @@ class WindowTests(unittest.TestCase):
         # Switch live to DeepSeek character and give it its own encrypted API key & name
         self.assertTrue(pet.switch_character("deepseek"))
         self.assertEqual(pet.character.id, "deepseek")
+        self.assertEqual(pet.config_center.backend, "deepseek")
+        self.assertFalse(pet.config_center.api_panel.isHidden())
+        self.assertTrue(pet.config_center.offline_panel.isHidden())
         self.assertEqual(pet.state.pat_count, 0)
         self.assertEqual(pet.history.path.stem, "deepseek")
         self.assertEqual(pet.history.load_page()[0], [])

@@ -330,8 +330,12 @@ class PetWindow(QWidget):
 
         self.provider.close()
         self.provider = create_provider(self.settings, self.character, self.root)
+        prev_live2d_id = self.renderer.character_id if isinstance(self.renderer, Live2DRenderer) else None
         self._reload_artwork()
-        self._use_renderer(self._stage(self.settings.renderer_mode))
+        next_stage = self._stage(self.settings.renderer_mode)
+        if not (isinstance(self.renderer, Live2DRenderer) and isinstance(next_stage, Live2DRenderer)
+                and prev_live2d_id == next_stage.character_id):
+            self._use_renderer(next_stage)
         self._update_profile()
         self._update_bond()
         self._sync_offline_state()
