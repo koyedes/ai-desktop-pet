@@ -3,13 +3,14 @@ from collections.abc import Callable
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from ..ai.http_providers import API_DEFAULTS, create_http_provider
 from ..ai.quota import QuotaSnapshot, format_reset, window_label
 from ..characters.presets import personal, workspace
 from ..characters.models import CharacterProfile
@@ -91,6 +92,21 @@ def card(parent: QVBoxLayout) -> QVBoxLayout:
     return layout
 
 
+class _ApiTestWorker(QThread):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.provider_id = "openai"
+        self.base_url = ""
+        self.api_key = ""
+        self.model = ""
+        self.ok = False
+        self.message = ""
+
+    def run(self) -> None:
+        provider = create_http_provider(self.provider_id, self.base_url, self.api_key, self.model, timeout=15.0)
+        self.ok, self.message = provider.test_connection()
+
+
 class ConfigCenterDialog(QWidget):
     def __init__(self, parent: QWidget, settings: Settings, character: CharacterProfile,
                  popover: SettingsPopover, apply: Callable[[dict], bool], root: Path = ROOT):
@@ -115,6 +131,8 @@ class ConfigCenterDialog(QWidget):
         self.reset_timer.timeout.connect(self._disarm)
         self.persona_timer = QTimer(self, singleShot=True, interval=450)
         self.persona_timer.timeout.connect(self._save_persona)
+        self.api_test_worker = _ApiTestWorker(self)
+        self.api_test_worker.finished.connect(self._api_test_done)
 
         shell = QHBoxLayout(self)
         shell.setContentsMargins(0, 0, 0, 0)
@@ -319,41 +337,62 @@ class ConfigCenterDialog(QWidget):
         form.addLayout(fields)
         self.fields["api_key"].setEchoMode(QLineEdit.Password)
         form.addWidget(self._tr_label("center.api_security"))
+        self.test_api_button = self._tr_button("center.api_test")
+        self.test_api_button.clicked.connect(self._test_api)
         self.prefer_button = QPushButton()
         self.prefer_button.clicked.connect(self._prefer)
-        form.addWidget(self.prefer_button)
+        form.addLayout(row(self.test_api_button, self.prefer_button))
+        self.api_test_status = label("")
+        form.addWidget(self.api_test_status)
         layout.addWidget(self.api_panel)
 
     def preview_backend(self, key: str) -> None:
         self.backend = key
         codex = key == "codex_cli"
         offline = key == "offline"
-        reserved = not codex and not offline
+        is_api = not codex and not offline
         self.codex_panel.setVisible(codex)
         self.offline_panel.setVisible(offline)
-        self.api_panel.setVisible(reserved)
+        self.api_panel.setVisible(is_api)
         code = normalize_lang(self.settings.language)
-        current = self.popover.chips["active_provider"][self.settings.active_provider].text()
         hint_text = tr(f"provider_hint.{key}", code)
-        if codex or offline:
-            self.backend_hint.setText(hint_text)
-        else:
-            self.backend_hint.setText(
-                f"{self.aliases.get(key, '')}{hint_text} ({current})" if code != "zh"
-                else f"{self.aliases.get(key, '')}{hint_text} 此功能预留中。当前首选为{current}。"
-            )
+        self.backend_hint.setText(hint_text)
+        if is_api and key in API_DEFAULTS:
+            defaults = API_DEFAULTS[key]
+            self.fields["api_base_url"].setPlaceholderText(defaults.base_url)
+            self.fields["api_model"].setPlaceholderText(defaults.model)
         for provider, chip in self.popover.chips["active_provider"].items():
-            chip.setStyleSheet("border:2px solid #9770D9" if provider == key and reserved else "")
-        self.prefer_button.setVisible(reserved and key != self.settings.active_provider)
-        if reserved:
-            self.prefer_button.setText(f"首选{dict(self.backends)[key]}（暂时仅离线陪伴）")
-        if reserved and self.isVisible():
-            self.status.setText(f"正在配置{dict(self.backends)[key]}，接口暂未启用。")
+            chip.setStyleSheet("border:2px solid #9770D9" if provider == key and is_api else "")
+        self.prefer_button.setVisible(is_api and key != self.settings.active_provider)
+        if is_api:
+            label_name = self.popover.chips["active_provider"][key].text()
+            self.prefer_button.setText(tr("center.api_activate", code, name=label_name))
+
+    def _test_api(self) -> None:
+        if self.api_test_worker.isRunning() or self.backend not in API_DEFAULTS:
+            return
+        for key in ("api_base_url", "api_key", "api_model"):
+            self._commit(key)
+        code = normalize_lang(self.settings.language)
+        self.test_api_button.setEnabled(False)
+        self.api_test_status.setText(tr("center.api_testing", code))
+        self.api_test_status.setStyleSheet("color:#6848A8")
+        self.api_test_worker.provider_id = self.backend
+        self.api_test_worker.base_url = self.fields["api_base_url"].text().strip()
+        self.api_test_worker.api_key = self.fields["api_key"].text().strip()
+        self.api_test_worker.model = self.fields["api_model"].text().strip()
+        self.api_test_worker.start()
+
+    def _api_test_done(self) -> None:
+        self.test_api_button.setEnabled(True)
+        mark = "✅" if self.api_test_worker.ok else "❌"
+        self.api_test_status.setText(f"{mark} {self.api_test_worker.message}")
+        self.api_test_status.setStyleSheet("color:#23775E" if self.api_test_worker.ok else "color:#AA3650")
 
     def _prefer(self) -> None:
         if self.save_changes({"active_provider": self.backend}):
             self.preview_backend(self.settings.active_provider)
-            self.status.setText("已设为首选。接口预留期间只使用本地回复。")
+            self.status.setText(tr("center.saved", self.settings.language))
 
     def _badge(self) -> None:
         code = normalize_lang(self.settings.language)

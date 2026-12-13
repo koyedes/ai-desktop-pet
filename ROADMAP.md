@@ -30,19 +30,19 @@
 - [x] 修复 `README.md` 细节：
   - [x] 统一全文单测数量描述（67 项）
   - [x] 隐私声明明确区分「本地数据零收集」与「联网调用用户自选 AI 服务商」
-- [ ] 使用最新源码重新打包并隐私审计 `DesktopPet-Win64.zip`，上传至 GitHub Releases（`v1.0.1`）
+- [x] 使用最新源码重新打包并隐私审计 `DesktopPet-Win64.zip`，上传至 GitHub Releases（`v1.0.1`）
 - [ ] 在 GitHub Issues 创建首批 `help wanted` 公开任务（多 AI 适配、语音交互、新动作/角色包）
 - [x] 准备演示图文与 30 秒实机演示视频文案（小黑盒 / B站 / Linux.do）
 
 ---
 
-### Phase 1：多 AI 后端正式接入与安全密钥存储（v1.1.0）
+### Phase 1：多 AI 后端正式接入与安全密钥存储（v1.1.0，已完成 ✅）
 > 目标：解除单一 CLI 绑定，让所有用户都能接入自己手头的模型，同时避免明文存密钥。
 
-- [ ] **OpenAI-Compatible 通用适配器**：基于统一 HTTP 客户端接入 OpenAI API / DeepSeek / 本地 Ollama / 兼容中转站
-- [ ] **Gemini API & Claude API 适配器**：接入现有 `AIProvider` 注册表并在配置中心实现实时切换与连通性测试
-- [ ] **Windows 本地安全密钥存储**：使用 Windows 原生 DPAPI（`CryptProtectData`）加密保存 `api_key`，告别 `settings.json` 明文存储
-- [ ] 补充多 Provider 与加密存储单元测试
+- [x] **OpenAI-Compatible 通用适配器**：基于统一 HTTP 客户端接入 OpenAI API / DeepSeek / 本地 Ollama（免 Key）/ 兼容中转站
+- [x] **Gemini API & Claude API 适配器**：接入现有 `AIProvider` 注册表并在配置中心实现实时切换与一键「⚡ 测试连接」
+- [x] **Windows 本地安全密钥存储**：使用 Windows 原生 DPAPI（`CryptProtectData`）加密保存 `api_key`，告别 `settings.json` 明文存储
+- [x] 补充多 Provider 与 DPAPI 加密存储单元测试（共 68 项测试全通过）
 
 ---
 

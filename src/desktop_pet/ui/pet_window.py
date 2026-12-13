@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon, QWid
 
 from ..ai.base import AIProvider, CharacterProfile, InteractionEvent
 from ..ai.codex_cli_provider import CodexCLIProvider
+from ..ai.http_providers import BaseHTTPProvider
 from ..ai.prefetch import PrefetchPool
 from ..ai.quota import QuotaSnapshot, read_codex_quota
 from ..ai.registry import RESERVED, create_provider
@@ -322,9 +323,7 @@ class PetWindow(QWidget):
     def _detect_offline(self) -> bool:
         if isinstance(self.provider, OfflineProvider):
             return True
-        if self.settings.active_provider in RESERVED:
-            return True
-        if isinstance(self.provider, CodexCLIProvider):
+        if isinstance(self.provider, (CodexCLIProvider, BaseHTTPProvider)):
             return is_offline_mode(self.settings, self.root)
         return False
 
@@ -419,7 +418,10 @@ class PetWindow(QWidget):
         changed = {k for k, v in changes.items() if getattr(self.settings, k) != v}
         if not changed:
             return True
-        ai = changed & {"active_provider", "codex_model", "codex_reasoning_effort", "codex_path"}
+        ai = changed & {
+            "active_provider", "codex_model", "codex_reasoning_effort", "codex_path",
+            "api_base_url", "api_key", "api_model",
+        }
         memory = changed & {"memory_dir", "antigravity_memory_path"}
         profile = changed & {"display_name", "custom_persona_prompt"}
         if (self.worker and (ai or memory or "history_dir" in changed)) or (
@@ -508,7 +510,8 @@ class PetWindow(QWidget):
                     value = RendererKind.PORTRAIT_25D.value
         if key == "active_provider" and value in RESERVED:
             self.config_center.preview_backend(str(value))
-            self.bubble.say("接口还在准备中，可以先填写配置～", self._anchor())
+            if self.config_center.save_changes({key: value}):
+                self.config_center.preview_backend(str(value))
         elif key in {"codex_model", "codex_reasoning_effort", "active_provider"}:
             if self.config_center.save_changes({key: value}) and key == "active_provider":
                 self.config_center.preview_backend(str(value))

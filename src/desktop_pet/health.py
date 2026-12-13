@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 from PIL import Image
 
 from .ai.codex_cli_provider import locate_codex
+from .ai.http_providers import API_DEFAULTS, api_is_configured
 from .characters.models import CharacterProfile
 from .characters.presets import PRESETS, DEFAULT
 from .i18n import normalize_lang, tr
@@ -75,11 +76,18 @@ def check_environment(settings: Settings, character: CharacterProfile | None = N
         else:
             results.append(Check("ai", tr("health.ai.label", lang), "warning",
                                  tr("health.ai.codex_warn", lang), "ai"))
+    elif settings.active_provider in API_DEFAULTS:
+        defaults = API_DEFAULTS[settings.active_provider]
+        model = settings.api_model.strip() or defaults.model
+        if api_is_configured(settings.active_provider, settings.api_base_url, settings.api_key, model):
+            results.append(Check("ai", tr("health.ai.label", lang), "ok",
+                                 tr("health.ai.api_ok", lang, provider=settings.active_provider, model=model), "ai"))
+        else:
+            results.append(Check("ai", tr("health.ai.label", lang), "warning",
+                                 tr("health.ai.api_missing", lang, provider=settings.active_provider), "ai"))
     else:
-        complete = all(v.strip() for v in (settings.api_base_url, settings.api_key, settings.api_model))
-        filled = tr("health.ai.api_filled" if complete else "health.ai.api_empty", lang)
         results.append(Check("ai", tr("health.ai.label", lang), "warning",
-                             tr("health.ai.api_warn", lang, filled=filled), "ai"))
+                             tr("health.ai.api_missing", lang, provider=settings.active_provider), "ai"))
 
     for key in ("history_dir", "memory_dir", "state_dir"):
         label = tr(f"health.{key}.label", lang)

@@ -8,6 +8,7 @@ import random
 import re
 
 from .ai.base import AIProvider, CharacterProfile, InteractionEvent
+from .ai.http_providers import API_PROVIDER_IDS, api_is_configured
 from .health import codex_status
 from .i18n import normalize_lang, tr
 from .memory.importer import validate_id, write_snapshot
@@ -247,8 +248,10 @@ OFFLINE_CHAT_FALLBACKS_EN: tuple[str, ...] = (
 def is_offline_mode(settings: Settings, root: Path = ROOT) -> bool:
     """Return True when no live AI backend is active or available."""
     provider = (settings.active_provider or "").strip()
-    if provider == "offline" or provider in RESERVED_PROVIDERS:
+    if provider == "offline":
         return True
+    if provider in API_PROVIDER_IDS:
+        return not api_is_configured(provider, settings.api_base_url, settings.api_key, settings.api_model)
     if provider == "codex_cli":
         return codex_status(settings, root) is None
     return True
@@ -259,8 +262,8 @@ def offline_reason(settings: Settings, root: Path = ROOT, *, lang: str | None = 
     provider = (settings.active_provider or "").strip()
     if provider == "offline":
         return tr("offline.reason.explicit", code)
-    if provider in RESERVED_PROVIDERS:
-        return tr("offline.reason.reserved", code)
+    if provider in API_PROVIDER_IDS:
+        return tr("offline.reason.api_missing", code)
     if provider == "codex_cli" and codex_status(settings, root) is None:
         return tr("offline.reason.no_codex", code)
     return tr("offline.reason.default", code)

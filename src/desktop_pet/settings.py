@@ -9,6 +9,7 @@ from .characters.models import CharacterProfile
 from .characters.presets import CHATGPT, COMPANION, DEFAULT
 from .i18n import SUPPORTED_LANGUAGES
 from .renderers.base import RendererKind
+from .secrets import protect_secret, unprotect_secret
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
 SIZES = {200: "小", 280: "中", 360: "大"}
@@ -94,8 +95,13 @@ class Settings:
 
     @classmethod
     def load(cls, path: Path = DEFAULT_PATH) -> "Settings":
-        settings = (cls(**json.loads(path.read_text(encoding="utf-8-sig")))
-                    if path.exists() else cls.factory_defaults())
+        if path.exists():
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(raw, dict) and isinstance(raw.get("api_key"), str):
+                raw["api_key"] = unprotect_secret(raw["api_key"])
+            settings = cls(**raw)
+        else:
+            settings = cls.factory_defaults()
         settings._path = path
         settings._validate()
         return settings
@@ -106,6 +112,8 @@ class Settings:
         target = path or self._path
         target.parent.mkdir(parents=True, exist_ok=True)
         data = {f.name: getattr(self, f.name) for f in fields(self) if f.init}
+        if data.get("api_key"):
+            data["api_key"] = protect_secret(data["api_key"])
         payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
         with NamedTemporaryFile(dir=target.parent, delete=False) as temp:
             staging = Path(temp.name)

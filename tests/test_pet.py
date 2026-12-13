@@ -217,7 +217,7 @@ class SettingsTests(unittest.TestCase):
             settings.active_provider = "openai"
             self.assertEqual(checks()["ai"].level, "warning")
             settings.api_key, settings.api_model, settings.api_base_url = "private", "test", "https://example.test"
-            self.assertEqual(checks()["ai"].level, "warning")
+            self.assertEqual(checks()["ai"].level, "ok")
             self.assertNotIn("private", repr(settings))
             self.assertNotIn("private", checks()["ai"].message)
 
@@ -242,10 +242,60 @@ class SettingsTests(unittest.TestCase):
 
 class ProviderTests(unittest.TestCase):
     def test_registry(self):
+        from desktop_pet.ai.http_providers import ClaudeAPIProvider, GeminiAPIProvider, OpenAICompatibleProvider
+        from desktop_pet.offline import OfflineProvider
+
         settings = Settings()
         self.assertIsInstance(create_provider(settings, YOUYOU), CodexCLIProvider)
-        for key, cls in RESERVED.items():
-            self.assertIsInstance(create_provider(Settings(active_provider=key), YOUYOU), cls)
+        self.assertIsInstance(create_provider(Settings(active_provider="offline"), YOUYOU), OfflineProvider)
+        self.assertIsInstance(create_provider(Settings(active_provider="openai"), YOUYOU), OpenAICompatibleProvider)
+        self.assertIsInstance(create_provider(Settings(active_provider="deepseek"), YOUYOU), OpenAICompatibleProvider)
+        self.assertIsInstance(create_provider(Settings(active_provider="gemini"), YOUYOU), GeminiAPIProvider)
+        self.assertIsInstance(create_provider(Settings(active_provider="claude"), YOUYOU), ClaudeAPIProvider)
+
+    def test_dpapi_secret_storage_and_http_providers(self):
+        from desktop_pet.ai.http_providers import api_is_configured, create_http_provider
+        from desktop_pet.secrets import DPAPI_PREFIX, protect_secret, unprotect_secret
+
+        # Windows DPAPI encrypts api_key on disk while remaining transparent on load
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            s = Settings(active_provider="deepseek", api_key="sk-secret-test-999")
+            s.save(path)
+            raw_text = path.read_text(encoding="utf-8")
+            self.assertNotIn("sk-secret-test-999", raw_text)
+            if sys.platform == "win32":
+                self.assertIn(DPAPI_PREFIX, raw_text)
+            loaded = Settings.load(path)
+            self.assertEqual(loaded.api_key, "sk-secret-test-999")
+            self.assertEqual(unprotect_secret(protect_secret("hello-key")), "hello-key")
+
+        # Local Ollama endpoint works without API key
+        self.assertTrue(api_is_configured("openai", "http://127.0.0.1:11434/v1", "", "llama3"))
+        self.assertFalse(api_is_configured("deepseek", "", "", "deepseek-chat"))
+
+        # OpenAI / DeepSeek, Gemini, and Claude request/response parsing
+        event = InteractionEvent("chat", "你好", (("user", "嗨"), ("assistant", "在呢")))
+        with patch("desktop_pet.ai.http_providers._post_json",
+                   return_value={"choices": [{"message": {"content": "[happy] 收到啦"}}]}) as post:
+            p = create_http_provider("deepseek", "", "sk-ds", "")
+            self.assertEqual(p.generate_reply(event, CHATGPT), "[happy] 收到啦")
+            self.assertTrue(post.call_args.args[0].endswith("/chat/completions"))
+            self.assertEqual(post.call_args.args[1]["Authorization"], "Bearer sk-ds")
+
+        with patch("desktop_pet.ai.http_providers._post_json",
+                   return_value={"candidates": [{"content": {"parts": [{"text": "[happy] Gemini OK"}]}}]}) as post:
+            p = create_http_provider("gemini", "", "gm-key", "")
+            self.assertEqual(p.generate_reply(event, CHATGPT), "[happy] Gemini OK")
+            self.assertIn(":generateContent", post.call_args.args[0])
+            self.assertEqual(post.call_args.args[1]["x-goog-api-key"], "gm-key")
+
+        with patch("desktop_pet.ai.http_providers._post_json",
+                   return_value={"content": [{"type": "text", "text": "[happy] Claude OK"}]}) as post:
+            p = create_http_provider("claude", "", "cl-key", "")
+            self.assertEqual(p.generate_reply(event, CHATGPT), "[happy] Claude OK")
+            self.assertTrue(post.call_args.args[0].endswith("/messages"))
+            self.assertEqual(post.call_args.args[1]["x-api-key"], "cl-key")
 
     def test_per_call_options(self):
         def respond(args, folder):

@@ -333,15 +333,15 @@ class WindowTests(unittest.TestCase):
         self.dock.buttons["lock"].click()
         self.assertTrue(self.dock.buttons["lock"].isChecked())
         chips["active_provider"]["gemini"].click()
-        self.assertTrue(chips["active_provider"]["codex_cli"].isChecked())
-        self.assertFalse(chips["active_provider"]["gemini"].isChecked())
-        self.assertTrue(self.pet.bubble.isVisible())
+        self.assertTrue(chips["active_provider"]["gemini"].isChecked())
+        self.assertFalse(chips["active_provider"]["codex_cli"].isChecked())
+        self.assertFalse(self.pet.config_center.api_panel.isHidden())
         saved = Settings.load(self.path)
         self.assertTrue(saved.locked)
         self.assertEqual(saved.scale_height, 360)
         self.assertEqual(saved.codex_model, "gpt-6.3-astra")
         self.assertEqual(saved.codex_reasoning_effort, "low")
-        self.assertEqual(saved.active_provider, "codex_cli")
+        self.assertEqual(saved.active_provider, "gemini")
 
 
     def _finish_quota(self):
