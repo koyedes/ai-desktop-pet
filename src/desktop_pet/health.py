@@ -8,7 +8,7 @@ from PIL import Image
 from .ai.codex_cli_provider import locate_codex
 from .ai.http_providers import API_DEFAULTS, api_is_configured
 from .characters.models import CharacterProfile
-from .characters.presets import PRESETS, DEFAULT
+from .characters.presets import DEFAULT, resolve_character
 from .i18n import normalize_lang, tr
 from .settings import ROOT, Settings
 
@@ -27,6 +27,11 @@ class Check:
 
 
 def artwork_path(settings: Settings, character: CharacterProfile, root: Path = ROOT) -> Path:
+    override = settings.profile_art_override(character.id)
+    if override:
+        return settings.resolve_path(override, "", root)
+    if character.art_path.is_absolute():
+        return character.art_path
     return settings.directory("art_dir", root) / character.art_path.name
 
 
@@ -39,7 +44,7 @@ def codex_status(settings: Settings, root: Path = ROOT) -> Path | None:
 
 def check_environment(settings: Settings, character: CharacterProfile | None = None,
                       root: Path = ROOT) -> list[Check]:
-    character = character or PRESETS.get(settings.active_character) or DEFAULT
+    character = character or resolve_character(settings.active_character, settings.custom_characters) or DEFAULT
     lang = normalize_lang(settings.language)
     results = []
     try:

@@ -6,7 +6,7 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from .ai.registry import create_provider
-from .characters.presets import PRESETS
+from .characters.presets import resolve_character
 from .characters.models import CharacterProfile
 from .health import artwork_path, check_environment
 from .image_utils import ensure_cutout
@@ -29,7 +29,7 @@ def prepare_portrait(settings: Settings, character: CharacterProfile, root: Path
 
 
 def launch_pet(settings: Settings, root: Path = ROOT) -> PetWindow:
-    character = PRESETS.get(settings.active_character)
+    character = resolve_character(settings.active_character, settings.custom_characters)
     if character is None:
         raise ValueError(f"Unavailable character: {settings.active_character}")
     settings.active_provider = settings.active_provider or character.default_provider
@@ -52,7 +52,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     settings = Settings.load()
-    profile = PRESETS.get(settings.active_character)
+    profile = resolve_character(settings.active_character, settings.custom_characters)
     app.setApplicationName(settings.display_name or (profile.display_name if profile else "DesktopPet"))
     smoke = "--smoke-test" in sys.argv
     if smoke:

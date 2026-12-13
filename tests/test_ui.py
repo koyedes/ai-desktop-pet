@@ -877,3 +877,60 @@ class WindowTests(unittest.TestCase):
         records, _ = pet.history.load_page()
         self.assertIn("morning", records[-1].text.lower())
         self.assertEqual(Settings.load(path).language, "en")
+
+    def test_multi_character_isolation_and_live_switch(self):
+        from desktop_pet.offline import OfflineProvider as RealOfflineProvider
+
+        root = self.path.parent / "multi_char_pet"
+        settings = Settings(active_character="chatgpt", active_provider="offline",
+                            renderer_mode="portrait_25d", prefetch_pat_replies=False)
+        path = root / "config/settings.json"
+        settings.save(path)
+        art = root / "Character_art" / CHATGPT.art_path.name
+        art.parent.mkdir(parents=True)
+        Image.new("RGBA", (80, 110), "lavender").save(art)
+        pet = PetWindow(settings, CHATGPT, RealOfflineProvider(), art, root=root)
+        self.addCleanup(pet.close)
+        pet.show()
+        self.app.processEvents()
+
+        # Configure ChatGPT character with its own chat & pat history
+        pet.pat()
+        pet._chat("我是第一个角色的消息")
+        self.assertEqual(pet.state.pat_count, 1)
+        self.assertEqual(pet.history.path.stem, "chatgpt")
+
+        # Switch live to DeepSeek character and give it its own encrypted API key & name
+        self.assertTrue(pet.switch_character("deepseek"))
+        self.assertEqual(pet.character.id, "deepseek")
+        self.assertEqual(pet.state.pat_count, 0)
+        self.assertEqual(pet.history.path.stem, "deepseek")
+        self.assertEqual(pet.history.load_page()[0], [])
+        self.assertTrue(pet._apply_config({
+            "active_provider": "deepseek",
+            "api_key": "sk-deepseek-only-key",
+            "display_name": "小鲸鱼",
+        }))
+        self.assertFalse(pet.offline)
+        self.assertFalse(pet.offline_badge.isVisible())
+
+        # Create a brand new custom character and verify full isolation
+        cid = pet.create_custom_character("自定义新伙伴", "offline")
+        self.assertIsNotNone(cid)
+        self.assertEqual(pet.character.display_name, "自定义新伙伴")
+        self.assertEqual(pet.settings.api_key, "")
+        self.assertTrue(pet.offline)
+
+        # Switch back to DeepSeek -> its encrypted key and custom name are preserved intact
+        self.assertTrue(pet.switch_character("deepseek"))
+        self.assertEqual(pet.character.display_name, "小鲸鱼")
+        self.assertEqual(pet.settings.api_key, "sk-deepseek-only-key")
+        self.assertFalse(pet.offline)
+
+        # Switch back to ChatGPT -> its original pat count and history are untouched
+        self.assertTrue(pet.switch_character("chatgpt"))
+        self.assertEqual(pet.state.pat_count, 1)
+        records, _ = pet.history.load_page()
+        self.assertEqual(records[0].text, "我是第一个角色的消息")
+        # Disk file must never contain plaintext API key
+        self.assertNotIn("sk-deepseek-only-key", path.read_text(encoding="utf-8"))

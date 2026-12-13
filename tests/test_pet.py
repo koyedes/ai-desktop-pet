@@ -502,7 +502,9 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("新的偏好", source.load_context())
         self.assertIn("桌宠备注", source.load_context())
         self.assertIn("新的偏好", source_for_id("neon_cat", settings, self.root).load_context())
-        self.assertEqual(source_for_id("claude", settings, self.root).path, self.memory / "claude.md")
+        claude_source = source_for_id("claude", settings, self.root)
+        self.assertIsInstance(claude_source, CompositeMemorySource)
+        self.assertTrue(any(getattr(s, "path", None) == self.memory / "claude_cloud.md" for s in claude_source.sources))
 
     def test_memory_prompts(self):
         provider = CodexCLIProvider(sys.executable)

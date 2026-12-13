@@ -18,6 +18,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "dock.quit": {"zh": "退出桌宠", "ja": "終了する", "en": "Quit"},
     "tray.show_settings": {"zh": "显示/打开设置", "ja": "設定を開く", "en": "Show / Settings"},
     "tray.config_center": {"zh": "配置中心", "ja": "設定センター", "en": "Config Center"},
+    "tray.switch_character": {"zh": "切换角色", "ja": "キャラ切替", "en": "Switch Character"},
     "tray.quit": {"zh": "退出", "ja": "終了", "en": "Quit"},
 
     # ── Offline Badge ──
@@ -159,6 +160,16 @@ _STRINGS: dict[str, dict[str, str]] = {
         "ja": "UI とオフライン反応の言語を即時切替（AI との会話言語には影響しません）。",
         "en": "Instantly switches UI & offline companion language (AI chats follow your own language).",
     },
+    "center.section_characters": {"zh": "👥 角色切换与独立档案", "ja": "👥 キャラクター切替・独立プロファイル", "en": "👥 Characters & Isolated Profiles"},
+    "center.characters_hint": {
+        "zh": "每个角色各自保存专属 AI 后端、加密密钥、立绘、聊天记录、长期记忆与好感度，互不污染。",
+        "ja": "各キャラごとに AI・暗号化キー・立ち絵・履歴・記憶・好感度が完全分離されます。",
+        "en": "Each character keeps its own AI backend, encrypted key, artwork, chat history, memory & bond.",
+    },
+    "center.new_character": {"zh": "＋ 新建角色", "ja": "＋ 新規キャラ", "en": "＋ New Character"},
+    "center.new_character_prompt": {"zh": "请输入新角色名称（如：小氖猫）", "ja": "新しいキャラクター名を入力してください", "en": "Enter a name for the new character"},
+    "center.change_art": {"zh": "🖼️ 更换当前角色立绘", "ja": "🖼️ 立ち絵を変更", "en": "🖼️ Change Portrait"},
+    "center.reset_art": {"zh": "↺ 恢复默认形象", "ja": "↺ 既定に戻す", "en": "↺ Default Look"},
     "center.section_backend": {"zh": "选择回复助手", "ja": "AI バックエンドを選択", "en": "Choose AI Backend"},
     "center.offline_title": {"zh": "离线陪伴模式 · 开箱即用", "ja": "オフラインお供モード · 設定不要", "en": "Offline Companion Mode · Ready to Play"},
     "center.offline_desc": {

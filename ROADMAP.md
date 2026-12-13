@@ -42,7 +42,8 @@
 - [x] **OpenAI-Compatible 通用适配器**：基于统一 HTTP 客户端接入 OpenAI API / DeepSeek / 本地 Ollama（免 Key）/ 兼容中转站
 - [x] **Gemini API & Claude API 适配器**：接入现有 `AIProvider` 注册表并在配置中心实现实时切换与一键「⚡ 测试连接」
 - [x] **Windows 本地安全密钥存储**：使用 Windows 原生 DPAPI（`CryptProtectData`）加密保存 `api_key`，告别 `settings.json` 明文存储
-- [x] 补充多 Provider 与 DPAPI 加密存储单元测试（共 68 项测试全通过）
+- [x] **多角色独立档案与无痕热切换（Phase 1.5）**：内置多角色槽位并支持一键新建自定义角色与更换立绘；每个角色独立保存 AI 后端、加密密钥、聊天记录、长期记忆与好感度，切人零重启、绝不串台污染
+- [x] 补充多 Provider、DPAPI 加密与多角色隔离单元测试（共 69 项测试全通过）
 
 ---
 

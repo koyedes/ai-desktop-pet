@@ -25,8 +25,10 @@ from ..ai.prefetch import PrefetchPool
 from ..ai.quota import QuotaSnapshot, read_codex_quota
 from ..ai.registry import RESERVED, create_provider
 from ..emotion import Emotion, parse_emotion
-from ..characters.presets import personal, workspace
+from ..characters.presets import available_characters, personal, resolve_character, workspace
+from ..health import artwork_path
 from ..i18n import POKES_BY_LANG, REMINDERS_BY_LANG, normalize_lang, tr
+from ..image_utils import ensure_cutout
 from ..offline import (
     OfflineProvider, PatReplyCache, is_offline_mode, offline_chat_reply,
     offline_reason, pick_pat_reply, pick_zone_reply,
@@ -231,18 +233,148 @@ class PetWindow(QWidget):
         self.menu = QMenu(self)
         self.action_show_settings = self.menu.addAction("显示/打开设置", self._open_settings)
         self.action_config_center = self.menu.addAction("配置中心", self.open_config_center)
+        self.character_menu = self.menu.addMenu("切换角色")
         self.action_quit = self.menu.addAction("退出", self.close)
         self.tray = QSystemTrayIcon(QIcon(QPixmap.fromImage(self.art)), self)
         self.tray.setToolTip(character.display_name)
         self.tray.setContextMenu(self.menu)
         self.tray.show()
+        self._rebuild_character_menu()
         self._update_profile()
         self._apply_language()
         self._use_renderer(self._stage(settings.renderer_mode))
 
     def _stage(self, mode: str) -> WebStageAdapter | None:
+        if mode == "live2d" and self.settings.profile_art_override(self.character.id):
+            # When a custom static PNG portrait is explicitly chosen for this character, display it in 2.5D.
+            return None
         return web_stage(mode, self.character_dir, character_id=self.character.live2d_id,
                          dist=self.settings.directory("live2d_dist_dir", self.root))
+
+    def _reload_artwork(self) -> None:
+        self.character_dir = self.settings.directory("art_dir", self.root) / self.character.id
+        source = artwork_path(self.settings, self.base_character, self.root)
+        cache_dir = self.settings.resolve_path("", "assets/processed", self.root)
+        from hashlib import sha256
+        suffix = "_" + sha256(str(source).encode()).hexdigest()[:12]
+        cache = cache_dir / f"{source.stem}{suffix}_cutout.png"
+        cutout: Path | None = None
+        try:
+            cutout = ensure_cutout(source, cache)
+        except (OSError, ValueError, SyntaxError):
+            cutout = cache if cache.is_file() else None
+        try:
+            if cutout is None:
+                raise FileNotFoundError
+            with Image.open(cutout) as image:
+                bounds = image.getchannel("A").getbbox()
+                if not bounds:
+                    raise ValueError("Empty cutout")
+                portrait = image.crop(bounds)
+                self.art = QImage(portrait.tobytes(), portrait.width, portrait.height,
+                                  QImage.Format_RGBA8888).copy()
+        except (OSError, ValueError):
+            self.art = self.style().standardIcon(QStyle.SP_MessageBoxWarning).pixmap(144, 144).toImage()
+        self.scaled = QImage()
+        self.portrait = PortraitRenderer(cutout or self.character_dir / self.base_character.art_path.name)
+        self.actions = ActionLibrary(self.character_dir)
+        self.player.stop()
+        self.player = ActionPlayer(self.actions, self)
+        self.player.changed.connect(self.update)
+        self.tray.setIcon(QIcon(QPixmap.fromImage(self.art)))
+        self.set_scale(self.settings.scale_height)
+
+    def _rebuild_character_menu(self) -> None:
+        self.character_menu.clear()
+        for profile in available_characters(self.settings.custom_characters):
+            saved = self.settings.character_profiles.get(profile.id) or {}
+            label = (saved.get("display_name") or "").strip() or profile.display_name
+            action = self.character_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(profile.id == self.base_character.id)
+            action.triggered.connect(lambda _, cid=profile.id: self.switch_character(cid))
+
+    def switch_character(self, character_id: str) -> bool:
+        if character_id == self.base_character.id:
+            return True
+        if self.worker or self.popover.memory_worker.isRunning():
+            self.config_center.status.setText("正在回复或同步记忆，请完成后再切换角色。")
+            return False
+        new_base = resolve_character(character_id, self.settings.custom_characters)
+        if new_base is None:
+            return False
+        self.settings.switch_character(character_id, new_base)
+        try:
+            self.settings.save()
+        except (OSError, ValueError):
+            return False
+
+        self.base_character = new_base
+        self.local_profile = personal(new_base.id)
+        self.character = self._profile()
+        self.pats.clear()
+        self._last_pat_reply = ""
+        self._last_zone_reply = ""
+        try:
+            self.state = CompanionState.load(new_base.id, directory=self.state_dir)
+        except (OSError, ValueError, TypeError):
+            self.state = CompanionState()
+        self.pat_cache = PatReplyCache(new_base.id, self.state_dir)
+        self.history = ChatHistory(new_base.id, self.settings.directory("history_dir", self.root))
+        self.chat.set_history(self.history)
+        self.memory_source = build_memory_source(self.character, self.settings, self.root)
+        self.popover.character_id = new_base.id
+        self.popover.memory_source = self.memory_source
+        self.popover.memory_status.setText(self.memory_source.label)
+        self.config_center.character = new_base
+
+        self.provider.close()
+        self.provider = create_provider(self.settings, self.character, self.root)
+        self._reload_artwork()
+        self._use_renderer(self._stage(self.settings.renderer_mode))
+        self._update_profile()
+        self._update_bond()
+        self._sync_offline_state()
+        if not self._closing:
+            self._reset_pool()
+        self.refresh_quota()
+        self._rebuild_character_menu()
+        self.config_center.sync()
+        self.popover.sync(self.settings)
+        return True
+
+    def create_custom_character(self, name: str, default_provider: str = "offline",
+                                art_file: str = "") -> str | None:
+        cleaned = name.strip()
+        if not cleaned:
+            return None
+        existing = set(self.settings.custom_characters) | {p.id for p in available_characters()}
+        idx = 1
+        while f"custom_{idx}" in existing:
+            idx += 1
+        cid = f"custom_{idx}"
+        self.settings.custom_characters[cid] = {
+            "display_name": cleaned,
+            "default_provider": default_provider or "offline",
+            "art_path": art_file.strip(),
+            "live2d_id": "",
+        }
+        if art_file.strip():
+            self.settings.set_profile_art_override(cid, art_file.strip())
+        self.settings.save()
+        self.switch_character(cid)
+        return cid
+
+    def set_character_art(self, art_file: str) -> bool:
+        self.settings.set_profile_art_override(self.base_character.id, art_file)
+        try:
+            self.settings.save()
+        except (OSError, ValueError):
+            return False
+        self._reload_artwork()
+        self._use_renderer(self._stage(self.settings.renderer_mode))
+        self.config_center.sync()
+        return True
 
     def _profile(self) -> CharacterProfile:
         base = self.base_character
@@ -336,6 +468,7 @@ class PetWindow(QWidget):
         self.chat.retranslate(lang)
         self.popover.retranslate(lang)
         self.config_center.retranslate(lang)
+        self.character_menu.setTitle(tr("tray.switch_character", lang))
         self.action_show_settings.setText(tr("tray.show_settings", lang))
         self.action_config_center.setText(tr("tray.config_center", lang))
         self.action_quit.setText(tr("tray.quit", lang))

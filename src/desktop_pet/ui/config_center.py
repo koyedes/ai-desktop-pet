@@ -6,13 +6,13 @@ import sys
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ..ai.http_providers import API_DEFAULTS, create_http_provider
 from ..ai.quota import QuotaSnapshot, format_reset, window_label
-from ..characters.presets import personal, workspace
+from ..characters.presets import available_characters, personal, workspace
 from ..characters.models import CharacterProfile
 from ..health import check_environment, codex_status
 from ..i18n import LANGUAGES, normalize_lang, tr
@@ -438,6 +438,22 @@ class ConfigCenterDialog(QWidget):
         lang_card.addWidget(self.lang_hint_label)
         self._chips(lang_card, "language", LANGUAGES, 3)
 
+        char_card = card(layout)
+        self.new_character_button = self._tr_button("center.new_character")
+        self.new_character_button.clicked.connect(self._create_character)
+        char_card.addLayout(row(self._tr_label("center.section_characters", "section"), self.new_character_button))
+        char_card.addWidget(self._tr_label("center.characters_hint"))
+        self.character_grid = QGridLayout()
+        self.character_grid.setSpacing(6)
+        char_card.addLayout(self.character_grid)
+        self.character_chips: dict[str, QPushButton] = {}
+        self.change_art_button = self._tr_button("center.change_art")
+        self.change_art_button.clicked.connect(self._choose_character_art)
+        self.reset_art_button = self._tr_button("center.reset_art")
+        self.reset_art_button.clicked.connect(self._reset_character_art)
+        char_card.addLayout(row(self.change_art_button, self.reset_art_button))
+        self._rebuild_character_chips()
+
         profile = card(layout)
         name = self._field("display_name", "显示在桌宠和聊天窗口的名字")
         self._bound_placeholder.append((name, "center.display_name_ph"))
@@ -466,6 +482,67 @@ class ConfigCenterDialog(QWidget):
             launch.clicked.connect(lambda _, k=key: self._open_path(k))
             group.addLayout(row(edit, browse, launch))
             self.path_buttons[key] = (browse, launch, default)
+
+    def _rebuild_character_chips(self) -> None:
+        while self.character_grid.count():
+            old = self.character_grid.takeAt(0).widget()
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+        self.character_chips.clear()
+        profiles = available_characters(self.settings.custom_characters)
+        for i, prof in enumerate(profiles):
+            saved = self.settings.character_profiles.get(prof.id) or {}
+            title = (saved.get("display_name") or "").strip() or prof.display_name
+            btn = QPushButton(title, objectName="option", checkable=True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setChecked(prof.id == self.settings.active_character)
+            btn.clicked.connect(lambda _, cid=prof.id: self._select_character(cid))
+            self.character_grid.addWidget(btn, i // 3, i % 3)
+            self.character_chips[prof.id] = btn
+
+    def _select_character(self, character_id: str) -> None:
+        parent = self.parentWidget()
+        switcher = getattr(parent, "switch_character", None)
+        if callable(switcher):
+            switcher(character_id)
+
+    def _create_character(self) -> None:
+        code = normalize_lang(self.settings.language)
+        name, ok = QInputDialog.getText(
+            self,
+            tr("center.new_character", code),
+            tr("center.new_character_prompt", code),
+        )
+        if not ok or not name.strip():
+            return
+        parent = self.parentWidget()
+        creator = getattr(parent, "create_custom_character", None)
+        if callable(creator):
+            creator(name.strip(), "offline")
+
+    def _choose_character_art(self) -> None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("center.change_art", self.settings.language),
+            str(self.root),
+            "Images (*.png *.webp *.jpg *.jpeg)",
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        if path.is_relative_to(self.root):
+            path = path.relative_to(self.root)
+        parent = self.parentWidget()
+        setter = getattr(parent, "set_character_art", None)
+        if callable(setter):
+            setter(path.as_posix())
+
+    def _reset_character_art(self) -> None:
+        parent = self.parentWidget()
+        setter = getattr(parent, "set_character_art", None)
+        if callable(setter):
+            setter("")
 
     def _save_persona(self) -> None:
         self.persona_timer.stop()
@@ -657,6 +734,7 @@ class ConfigCenterDialog(QWidget):
             field.setText(value or (self.character.display_name if key == "display_name" else ""))
         self._show_persona()
         self._badge()
+        self._rebuild_character_chips()
         self.retranslate(self.settings.language)
         self.popover.sync(self.settings)
 
