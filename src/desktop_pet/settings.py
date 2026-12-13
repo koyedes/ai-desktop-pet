@@ -128,7 +128,8 @@ class Settings:
         self.sync_active_profile()
         self.active_character = target_id
         saved = self.character_profiles.get(target_id) or {}
-        self.active_provider = saved.get("active_provider") or profile.default_provider
+        provider = (saved.get("active_provider") or "").strip()
+        self.active_provider = provider if provider and provider != "offline" else profile.default_provider
         self.display_name = saved.get("display_name", "")
         self.custom_persona_prompt = saved.get("custom_persona_prompt", "")
         self.api_base_url = saved.get("api_base_url", "")
@@ -144,12 +145,17 @@ class Settings:
             if isinstance(raw, dict):
                 if isinstance(raw.get("api_key"), str):
                     raw["api_key"] = unprotect_secret(raw["api_key"])
+                if raw.get("active_provider") == "offline":
+                    raw["offline_mode"] = True
+                    raw["active_provider"] = "codex_cli"
                 profiles = raw.get("character_profiles")
                 if isinstance(profiles, dict):
                     cleaned: dict[str, dict[str, str]] = {}
                     for cid, entry in profiles.items():
                         if isinstance(entry, dict):
                             copy = {k: str(v) for k, v in entry.items() if isinstance(k, str) and v is not None}
+                            if copy.get("active_provider") == "offline":
+                                copy["active_provider"] = ""
                             if copy.get("api_key"):
                                 copy["api_key"] = unprotect_secret(copy["api_key"])
                             cleaned[str(cid)] = copy

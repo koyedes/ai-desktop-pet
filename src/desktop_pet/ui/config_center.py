@@ -367,7 +367,7 @@ class ConfigCenterDialog(QWidget):
 
     def preview_backend(self, key: str) -> None:
         if key not in self.popover.chips.get("active_provider", {}):
-            key = "codex_cli"
+            key = self.character.default_provider if self.character.default_provider in self.popover.chips.get("active_provider", {}) else "codex_cli"
         self.backend = key
         codex = key == "codex_cli"
         is_api = not codex
