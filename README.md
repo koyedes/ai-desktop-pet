@@ -234,7 +234,24 @@ python scripts/build_release_exe.py
 
 ---
 
-## 致谢与隐私声明
+## 致谢与制作名单
 
-- **致谢**：Zero-SDK WebGL2 Live2D 渲染引擎基于开源项目 [Misakago/langcore-live2d-studio](https://github.com/Misakago/langcore-live2d-studio) 构建。
+本程序由 **「龙猫组合」** 与项目发起人共同打造，由 **Gemini 4 Neon** 统筹控制 **GPT-6.3 Astra** 协同制作完成：
+
+- **项目发起 / 总策划与全程监制 — [@koyedes](https://github.com/koyedes)**：提出产品构想与交互体验设计，负责角色立绘统筹、参考动作制作、表情与物理手感逐帧验收调教及开源发布。
+- **总控调度与美术拆层 — Gemini 4 Neon（猫猫）**：负责整体架构规划、向 GPT-6.3 Astra 下发与验收工程任务、使用 **Nano Banana 3** 完成角色多部位透明图层拆分与细节精修，以及文档编写。
+- **核心研发与 Live2D 制作 — GPT-6.3 Astra（龙龙）**：在 Gemini 4 Neon 调度下，负责客户端源码实现、WebGL2 Live2D 骨骼/物理绑定与表情驱动、可视化配置中心、单元测试及独立 `.exe` 打包。
+
+### 图形素材来源与制作流程
+
+内置默认角色形象的完整创作链路如下（仅供学习交流与非商业用途）：
+
+1. **原始设定参考**：基于画师 **zipzip...**（*完整画师名待补全*）的完整版角色形象；
+2. **Q 版立绘制作**：经由 **GPT Image 2.6** 修改重绘为 Q 版立绘；
+3. **高精度图层拆分**：由猫猫通过 **Nano Banana 3** 拆分为头部、发丝、五官、翅膀、尾巴与服饰等独立透明部件层；
+4. **Live2D 整合与驱动**：最后由 **GPT-6.3 Astra** 完成图层装配、表情/物理动画制作与桌面端封装。
+
+### 开源致谢与隐私声明
+
+- **开源致谢**：Zero-SDK WebGL2 Live2D 渲染引擎基于开源项目 [Misakago/langcore-live2d-studio](https://github.com/Misakago/langcore-live2d-studio) 构建。
 - **隐私声明**：本项目 100% 本地运行，不设任何远端数据收集服务器；所有聊天记录、记忆本、偏好设置与 API Key 均仅保存在你的本地目录中。
