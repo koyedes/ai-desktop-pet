@@ -59,6 +59,7 @@ class Settings:
     renderer_mode: str = "portrait_25d"
     gaze_tracking: bool = True
     language: str = "zh"
+    offline_mode: bool = False
     character_profiles: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
     custom_characters: dict[str, dict[str, str]] = field(default_factory=dict)
     _path: Path = field(default=DEFAULT_PATH, init=False, repr=False, compare=False)

@@ -249,8 +249,14 @@ class ConfigCenterDialog(QWidget):
         layout.addLayout(grid)
 
     def _ai(self, layout: QVBoxLayout) -> None:
+        offline_bar = card(layout)
+        self.global_offline_button = QPushButton(checkable=True)
+        self.global_offline_button.clicked.connect(self._toggle_global_offline)
+        offline_bar.addLayout(row(self._tr_label("center.global_offline_title", "section"), self.global_offline_button))
+        offline_bar.addWidget(self._tr_label("center.global_offline_desc"))
+
         top = card(layout)
-        self.backend_section_label = label("选择回复助手", "section")
+        self.backend_section_label = label("当前角色绑定的 AI 后端（切换后端不换角色）", "section")
         top.addWidget(self.backend_section_label)
         self.aliases = workspace.ALIASES if personal(self.character.id) else {}
         self.backends = BACKENDS
@@ -346,13 +352,27 @@ class ConfigCenterDialog(QWidget):
         form.addWidget(self.api_test_status)
         layout.addWidget(self.api_panel)
 
+    def _toggle_global_offline(self, checked: bool) -> None:
+        if self.save_changes({"offline_mode": bool(checked)}):
+            self._sync_global_offline_button()
+
+    def _sync_global_offline_button(self) -> None:
+        code = normalize_lang(self.settings.language)
+        is_off = bool(self.settings.offline_mode)
+        with QSignalBlocker(self.global_offline_button):
+            self.global_offline_button.setChecked(is_off)
+        self.global_offline_button.setText(
+            tr("center.global_offline_on" if is_off else "center.global_offline_off", code)
+        )
+
     def preview_backend(self, key: str) -> None:
+        if key not in self.popover.chips.get("active_provider", {}):
+            key = "codex_cli"
         self.backend = key
         codex = key == "codex_cli"
-        offline = key == "offline"
-        is_api = not codex and not offline
+        is_api = not codex
         self.codex_panel.setVisible(codex)
-        self.offline_panel.setVisible(offline)
+        self.offline_panel.setVisible(bool(self.settings.offline_mode))
         self.api_panel.setVisible(is_api)
         code = normalize_lang(self.settings.language)
         hint_text = tr(f"provider_hint.{key}", code)
@@ -724,6 +744,7 @@ class ConfigCenterDialog(QWidget):
             chip.setText(tr(f"effort.{key or 'default'}", code))
         self._badge()
         self.set_quota(self._last_snapshot)
+        self._sync_global_offline_button()
         self.preview_backend(getattr(self, "backend", self.settings.active_provider))
         if not self.reset_timer.isActive():
             self.reset_button.setText(tr("pet.reset_button", code))

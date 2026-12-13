@@ -22,9 +22,8 @@ from ..renderers.registry import RENDERERS
 CHATGPT_MEMORY_URL = "https://chatgpt.com/#settings/Personalization"
 
 BACKENDS = [
-    ("codex_cli", "ChatGPT (Codex CLI)"), ("offline", "离线陪伴模式"),
-    ("gemini", "Gemini"), ("deepseek", "DeepSeek"),
-    ("claude", "Claude"), ("openai", "OpenAI API"),
+    ("codex_cli", "ChatGPT (Codex CLI)"), ("gemini", "Gemini"),
+    ("deepseek", "DeepSeek"), ("claude", "Claude"), ("openai", "OpenAI API"),
 ]
 
 STYLE = """
@@ -329,7 +328,7 @@ class SettingsPopover(QWidget):
         self.toggles["auto_start"].setToolTip(f"登录 Windows 时启动{name}")
         for key, toggle in self.toggles.items():
             toggle.setChecked(bool(getattr(settings, key)))
-        self.quota_box.setVisible(settings.active_provider == "codex_cli")
+        self.quota_box.setVisible(not settings.offline_mode and settings.active_provider == "codex_cli")
         self.retranslate(settings.language)
         for key, buttons in self.chips.items():
             for value, chip in buttons.items():

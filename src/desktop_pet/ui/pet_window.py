@@ -457,7 +457,7 @@ class PetWindow(QWidget):
         self.popover.sync(self.settings)
 
     def _detect_offline(self) -> bool:
-        if isinstance(self.provider, OfflineProvider):
+        if self.settings.offline_mode or isinstance(self.provider, OfflineProvider):
             return True
         if isinstance(self.provider, (CodexCLIProvider, BaseHTTPProvider)):
             return is_offline_mode(self.settings, self.root)
@@ -556,7 +556,7 @@ class PetWindow(QWidget):
         if not changed:
             return True
         ai = changed & {
-            "active_provider", "codex_model", "codex_reasoning_effort", "codex_path",
+            "offline_mode", "active_provider", "codex_model", "codex_reasoning_effort", "codex_path",
             "api_base_url", "api_key", "api_model",
         }
         memory = changed & {"memory_dir", "antigravity_memory_path"}
@@ -617,6 +617,7 @@ class PetWindow(QWidget):
             self.provider.close()
             self.provider = create_provider(self.settings, self.character, self.root)
             self._sync_offline_state()
+            self.config_center.preview_backend(self.settings.active_provider)
             self.refresh_quota()
         if not self._closing and (ai or profile or memory or "prefetch_pat_replies" in changed):
             self._reset_pool()

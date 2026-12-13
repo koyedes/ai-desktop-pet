@@ -17,6 +17,8 @@ RESERVED = {
 
 
 def create_provider(settings: Settings, character: CharacterProfile, root: Path = ROOT) -> AIProvider:
+    if getattr(settings, "offline_mode", False):
+        return OfflineProvider()
     name = settings.active_provider or character.default_provider
     if name == "offline":
         return OfflineProvider()

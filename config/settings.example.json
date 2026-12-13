@@ -24,5 +24,6 @@
   "renderer_mode": "live2d",
   "gaze_tracking": true,
   "language": "zh",
+  "offline_mode": false,
   "setup_completed": false
 }

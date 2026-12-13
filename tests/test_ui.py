@@ -110,7 +110,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(pet.windowTitle(), "ChatGPT")
         self.assertEqual(pet._stage("live2d").character_id, "chatgpt")
         self.assertEqual(pet.chat.input.placeholderText(), "和ChatGPT说点什么…")
-        labels = ["ChatGPT (Codex CLI)", "离线陪伴模式", "Gemini", "DeepSeek", "Claude", "OpenAI API"]
+        labels = ["ChatGPT (Codex CLI)", "Gemini", "DeepSeek", "Claude", "OpenAI API"]
         chips = pet.popover.chips["active_provider"]
         self.assertEqual([button.text() for button in chips.values()], labels)
         center = pet.config_center
@@ -828,7 +828,7 @@ class WindowTests(unittest.TestCase):
 
         # Switching offline -> codex_cli expands popover cleanly without squishing quota_box
         offline_height = pet.popover.height()
-        self.assertTrue(pet._apply_config({"active_provider": "codex_cli"}))
+        self.assertTrue(pet._apply_config({"offline_mode": False, "active_provider": "codex_cli"}))
         pet.popover.show()
         self.app.processEvents()
         self.assertGreater(pet.popover.height(), offline_height + 40)
@@ -935,5 +935,27 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(pet.state.pat_count, 1)
         records, _ = pet.history.load_page()
         self.assertEqual(records[0].text, "我是第一个角色的消息")
+
+        # Global offline_mode stays ON even when switching to a configured online character,
+        # while the character's bound AI backend still updates cleanly.
+        self.assertTrue(pet._apply_config({"offline_mode": True}))
+        self.assertTrue(pet.offline)
+        self.assertTrue(pet.switch_character("deepseek"))
+        self.assertEqual(pet.character.id, "deepseek")
+        self.assertEqual(pet.settings.active_provider, "deepseek")
+        self.assertTrue(pet.settings.offline_mode)
+        self.assertTrue(pet.offline)
+        self.assertTrue(pet.offline_badge.isVisible())
+
+        # Switching AI backend keeps the current character unchanged
+        self.assertTrue(pet._apply_config({"active_provider": "gemini"}))
+        self.assertEqual(pet.character.id, "deepseek")
+        self.assertTrue(pet.offline)
+
+        # Turning global offline_mode OFF restores online mode cleanly
+        self.assertTrue(pet._apply_config({"active_provider": "deepseek", "offline_mode": False}))
+        self.assertFalse(pet.offline)
+        self.assertFalse(pet.offline_badge.isVisible())
+
         # Disk file must never contain plaintext API key
         self.assertNotIn("sk-deepseek-only-key", path.read_text(encoding="utf-8"))

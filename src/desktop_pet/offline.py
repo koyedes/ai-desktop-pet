@@ -246,7 +246,9 @@ OFFLINE_CHAT_FALLBACKS_EN: tuple[str, ...] = (
 
 
 def is_offline_mode(settings: Settings, root: Path = ROOT) -> bool:
-    """Return True when no live AI backend is active or available."""
+    """Return True when global offline mode is enabled OR the active backend is unavailable."""
+    if getattr(settings, "offline_mode", False):
+        return True
     provider = (settings.active_provider or "").strip()
     if provider == "offline":
         return True
@@ -259,9 +261,9 @@ def is_offline_mode(settings: Settings, root: Path = ROOT) -> bool:
 
 def offline_reason(settings: Settings, root: Path = ROOT, *, lang: str | None = None) -> str:
     code = normalize_lang(lang or settings.language)
-    provider = (settings.active_provider or "").strip()
-    if provider == "offline":
+    if getattr(settings, "offline_mode", False) or (settings.active_provider or "").strip() == "offline":
         return tr("offline.reason.explicit", code)
+    provider = (settings.active_provider or "").strip()
     if provider in API_PROVIDER_IDS:
         return tr("offline.reason.api_missing", code)
     if provider == "codex_cli" and codex_status(settings, root) is None:

@@ -170,7 +170,15 @@ _STRINGS: dict[str, dict[str, str]] = {
     "center.new_character_prompt": {"zh": "请输入新角色名称（如：小氖猫）", "ja": "新しいキャラクター名を入力してください", "en": "Enter a name for the new character"},
     "center.change_art": {"zh": "🖼️ 更换当前角色立绘", "ja": "🖼️ 立ち絵を変更", "en": "🖼️ Change Portrait"},
     "center.reset_art": {"zh": "↺ 恢复默认形象", "ja": "↺ 既定に戻す", "en": "↺ Default Look"},
-    "center.section_backend": {"zh": "选择回复助手", "ja": "AI バックエンドを選択", "en": "Choose AI Backend"},
+    "center.section_backend": {"zh": "当前角色绑定的 AI 后端（切换后端不换角色）", "ja": "現在のキャラの AI バックエンド（キャラは維持）", "en": "AI Backend for Current Character (Keeps Character)"},
+    "center.global_offline_title": {"zh": "☁️ 全局离线陪伴模式", "ja": "☁️ グローバル オフラインモード", "en": "☁️ Global Offline Companion Mode"},
+    "center.global_offline_desc": {
+        "zh": "开启后全程序保持离线（切换角色也不会自动连网，且保留各角色已保存的 AI 与密钥配置）。",
+        "ja": "ONにするとキャラを切り替えてもオフラインを維持します（各キャラのAI設定は保持されます）。",
+        "en": "Stays offline even when switching characters, while preserving every character's AI & key config.",
+    },
+    "center.global_offline_on": {"zh": "☁️ 已开启全局离线（点击恢复在线）", "ja": "☁️ オフライン中（クリックでオンライン復帰）", "en": "☁️ Offline Mode ON (Click to Go Online)"},
+    "center.global_offline_off": {"zh": "🌐 当前允许在线（点击切为全局离线）", "ja": "🌐 オンライン許可中（クリックでオフライン）", "en": "🌐 Online Allowed (Click for Offline Mode)"},
     "center.offline_title": {"zh": "离线陪伴模式 · 开箱即用", "ja": "オフラインお供モード · 設定不要", "en": "Offline Companion Mode · Ready to Play"},
     "center.offline_desc": {
         "zh": "无需安装 Codex CLI，也无需填写任何 API Key。你可以正常使用 7 区域触摸互动、好感度升级解锁台词、本地预设陪聊、/记住 手动记事，以及此前缓存的本地数据。",

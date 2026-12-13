@@ -71,7 +71,7 @@ def check_environment(settings: Settings, character: CharacterProfile | None = N
         results.append(Check("live2d", tr("health.live2d.label", lang), level,
                              tr("health.live2d.err", lang), "paths"))
 
-    if settings.active_provider == "offline":
+    if getattr(settings, "offline_mode", False) or settings.active_provider == "offline":
         results.append(Check("ai", tr("health.ai.label", lang), "ok",
                              tr("health.ai.offline", lang), "ai"))
     elif settings.active_provider == "codex_cli":
