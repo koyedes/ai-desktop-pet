@@ -1,0 +1,113 @@
+from dataclasses import dataclass, field, fields
+import json
+import os
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from .characters.models import CharacterProfile
+from .characters.presets import CHATGPT, COMPANION, DEFAULT
+from .renderers.base import RendererKind
+
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
+SIZES = {200: "小", 280: "中", 360: "大"}
+CODEX_MODELS = [
+    ("", "跟随默认"), ("gpt-6-luna", "6-luna 轻快"),
+    ("gpt-6.2-sol", "6.2-sol 均衡"), ("gpt-6.3-astra", "6.3-astra 高配"),
+]
+REASONING_EFFORTS = [("", "跟随默认"), ("low", "快速 low"), ("medium", "标准 medium")]
+DEFAULT_PATH = ROOT / "config/settings.json"
+
+
+@dataclass
+class Settings:
+    active_character: str = DEFAULT.id
+    active_provider: str = "codex_cli"
+    scale_height: int = 280
+    locked: bool = False
+    codex_path: str = ""
+    codex_model: str = ""
+    codex_reasoning_effort: str = ""
+    antigravity_memory_path: str = ""
+    art_dir: str = "Character_art"
+    live2d_dist_dir: str = "vendor/langcore-live2d-studio/dist"
+    history_dir: str = "data/history"
+    memory_dir: str = "data/memory"
+    state_dir: str = "data/state"
+    display_name: str = ""
+    custom_persona_prompt: str = ""
+    api_base_url: str = ""
+    api_key: str = field(default="", repr=False)
+    api_model: str = ""
+    setup_completed: bool = False
+    prefetch_pat_replies: bool = True
+    idle_breathing: bool = True
+    care_reminder_minutes: int = 45
+    auto_start: bool = False
+    renderer_mode: str = "portrait_25d"
+    gaze_tracking: bool = True
+    _path: Path = field(default=DEFAULT_PATH, init=False, repr=False, compare=False)
+
+    @staticmethod
+    def resolve_path(value: str, fallback: str, root: Path = ROOT) -> Path:
+        """Resolve portable paths from the installation, independent of the working directory."""
+        path = Path(os.path.expandvars(value.strip() or fallback)).expanduser()
+        return path if path.is_absolute() else (root / path).resolve()
+
+    def directory(self, key: str, root: Path = ROOT) -> Path:
+        return self.resolve_path(getattr(self, key), getattr(Settings, key), root)
+
+    def codex_executable(self, root: Path = ROOT) -> str:
+        if not self.codex_path.strip():
+            return ""
+        return str(self.resolve_path(self.codex_path, "", root))
+
+    @classmethod
+    def factory_defaults(cls) -> "Settings":
+        # Existing partial V4 files keep their original renderer when loaded.
+        if getattr(sys, "frozen", False):
+            return cls.release_defaults()
+        return cls(renderer_mode="live2d")
+
+    @classmethod
+    def companion_defaults(cls) -> "Settings":
+        return cls.release_defaults(COMPANION)
+
+    @classmethod
+    def release_defaults(cls, profile: CharacterProfile = CHATGPT) -> "Settings":
+        # Background calls should be opt-in for a fresh installation.
+        return cls(active_character=profile.id, display_name=profile.display_name,
+                   renderer_mode="live2d", prefetch_pat_replies=False)
+
+    def _validate(self) -> None:
+        RendererKind(self.renderer_mode)
+        if not isinstance(self.care_reminder_minutes, int) or not 0 <= self.care_reminder_minutes <= 35791:
+            raise ValueError("Unsupported care reminder interval")
+        if self.scale_height not in SIZES:
+            raise ValueError(f"Unsupported scale_height: {self.scale_height}")
+        if self.codex_reasoning_effort not in dict(REASONING_EFFORTS):
+            raise ValueError(f"Unsupported reasoning effort: {self.codex_reasoning_effort}")
+
+    @classmethod
+    def load(cls, path: Path = DEFAULT_PATH) -> "Settings":
+        settings = (cls(**json.loads(path.read_text(encoding="utf-8-sig")))
+                    if path.exists() else cls.factory_defaults())
+        settings._path = path
+        settings._validate()
+        return settings
+
+    def save(self, path: Path | None = None) -> None:
+        """Atomically replace the loaded file, or remember an explicit new path."""
+        self._validate()
+        target = path or self._path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data = {f.name: getattr(self, f.name) for f in fields(self) if f.init}
+        payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        with NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+            staging = Path(temp.name)
+        try:
+            staging.write_text(payload, encoding="utf-8")
+            staging.replace(target)
+            self._path = target
+        finally:
+            staging.unlink(missing_ok=True)

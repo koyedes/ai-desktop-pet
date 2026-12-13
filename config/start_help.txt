@@ -1,0 +1,12 @@
+柚柚还需要 Python 和运行组件
+
+1. 如果没有 Python 3.10 或更新版本，请打开
+   https://www.python.org/downloads/windows/
+   安装时勾选 Add Python to PATH，把 Python 加到系统路径。
+
+2. 在桌宠文件夹的空白处点右键，选择“在终端中打开”。
+   复制以下命令，按回车安装 PySide6、Pillow、httpx 等组件。
+
+   pip install -r requirements.txt
+
+3. 安装完成后，再双击 start_pet.bat。

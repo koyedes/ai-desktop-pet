@@ -1,0 +1,28 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Personal data, memories, chat history, local config & logs (never commit!)
+data/
+config/settings.json
+src/desktop_pet/characters/workspace.py
+desktop_pet.log
+PROGRESS.md
+
+# Build & release artifacts
+build/
+dist/
+release/
+*.spec
+
+# Personal character artwork, raw videos & local caches
+assets/processed/
+Character_art/youyou*
+Character_art/youyou/
+blender_build/
+
+# Third-party Live2D engine (cloned separately per README)
+vendor/
