@@ -7,7 +7,7 @@ class MemorySource(ABC):
     label: str
 
     @abstractmethod
-    def load_context(self, max_chars: int = 2400) -> str:
+    def load_context(self, max_chars: int = 16000) -> str:
         """Return at most max_chars of background text, or empty if unavailable."""
 
     @abstractmethod

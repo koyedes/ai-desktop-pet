@@ -12,7 +12,7 @@ class MarkdownFileMemorySource(MemorySource):
     path: Path
     label: str
 
-    def load_context(self, max_chars: int = 2400) -> str:
+    def load_context(self, max_chars: int = 16000) -> str:
         if max_chars <= 0:
             return ""
         try:
@@ -97,7 +97,7 @@ class CompositeMemorySource(MemorySource):
     sources: list[MemorySource]
     label: str
 
-    def load_context(self, max_chars: int = 2400) -> str:
+    def load_context(self, max_chars: int = 16000) -> str:
         if max_chars <= 0:
             return ""
         parts = []
